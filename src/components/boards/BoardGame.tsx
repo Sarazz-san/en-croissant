@@ -68,6 +68,7 @@ import Board from "./Board";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
 import { OpponentForm, type OpponentSettings } from "./OpponentForm";
+import { DEFAULT_ENGINE_STRENGTH_ELO } from "./EngineStrengthControl";
 
 function gameResultToOutcome(result: GameResult): Outcome {
   if (result.type === "whiteWins") return "1-0";
@@ -266,6 +267,7 @@ function BoardGame() {
           name: s.name,
           value: s.value?.toString() ?? "",
         })),
+      strength_elo: settings.strengthElo ?? DEFAULT_ENGINE_STRENGTH_ELO,
       go: settings.timeControl ? null : settings.go,
     };
   }

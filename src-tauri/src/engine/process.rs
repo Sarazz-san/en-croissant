@@ -7,7 +7,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
-use vampirc_uci::UciMessage;
+use vampirc_uci::{parse_one, UciMessage, UciOptionConfig};
 
 use crate::error::Error;
 
@@ -88,12 +88,27 @@ impl BaseEngine {
         self.logs.push(EngineLog::Engine(line.to_string()));
     }
 
-    pub async fn init_uci(&mut self) -> Result<(), Error> {
+    pub async fn init_uci(&mut self) -> Result<Vec<UciOptionConfig>, Error> {
         self.send("uci").await?;
-        self.wait_for("uciok").await?;
+        let mut options = Vec::new();
+        loop {
+            let line = {
+                let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
+                reader.next_line().await?
+            };
+            let Some(line) = line else {
+                return Err(Error::EngineDisconnected);
+            };
+            self.logs.push(EngineLog::Engine(line.clone()));
+            match parse_one(&line) {
+                UciMessage::Option(option) => options.push(option),
+                UciMessage::UciOk => break,
+                _ => {}
+            }
+        }
         self.send("isready").await?;
         self.wait_for("readyok").await?;
-        Ok(())
+        Ok(options)
     }
 
     pub async fn send(&mut self, cmd: &str) -> Result<(), Error> {
@@ -123,7 +138,7 @@ impl BaseEngine {
     where
         T: Display,
     {
-        let cmd = format!("setoption name {} value {}", name, value);
+        let cmd = super::strength::set_option_command(name, &value.to_string());
         self.send(&cmd).await
     }
 
