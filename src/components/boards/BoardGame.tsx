@@ -73,6 +73,7 @@ import { OpponentForm, type OpponentSettings } from "./OpponentForm";
 import { DEFAULT_ENGINE_STRENGTH_ELO } from "./EngineStrengthControl";
 import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSettings";
 import { GoodMovesAssistant } from "./GoodMovesAssistant";
+import type { BrainHandPiece } from "@/utils/brainHand";
 
 function gameResultToOutcome(result: GameResult): Outcome {
   if (result.type === "whiteWins") return "1-0";
@@ -146,6 +147,7 @@ function BoardGame() {
   const [blackTime, setBlackTime] = useState<number | null>(null);
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
   const [goodMoveSuggestions, setGoodMoveSuggestionsState] = useState<string[]>([]);
+  const [brainHandPiece, setBrainHandPiece] = useState<BrainHandPiece | null>(null);
 
   const [logsOpened, toggleLogsOpened] = useToggle();
   const [logsColor, setLogsColor] = useState<"white" | "black">("white");
@@ -815,7 +817,9 @@ function BoardGame() {
                         position={pos}
                         engine={assistantEngine ?? defaultAssistantEngine}
                         players={players}
+                        brainHandPiece={brainHandPiece}
                         onSuggestions={setGoodMoveSuggestions}
+                        onBrainHandPiece={setBrainHandPiece}
                       />
                     )}
                     {gameState === "gameOver" && (

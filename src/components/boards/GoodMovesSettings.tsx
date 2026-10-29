@@ -50,23 +50,25 @@ export function GoodMovesSettings({
     <Stack gap="sm">
       <Divider variant="dashed" label={t("Board.Opponent.Assistance")} />
       <SegmentedControl
-        value={settings.mode === "goodMoves" ? "goodMoves" : "none"}
+        value={settings.mode}
         disabled={disabled}
-        onChange={(mode) =>
-          setSettings((prev) => ({
-            ...prev,
-            mode: mode === "goodMoves" ? "goodMoves" : "none",
-          }))
-        }
+        onChange={(mode) => {
+          if (mode === "none" || mode === "goodMoves" || mode === "handBrain") {
+            setSettings((prev) => ({ ...prev, mode }));
+          }
+        }}
         data={[
           { value: "none", label: t("Board.Opponent.NoAssistance") },
           { value: "goodMoves", label: t("Board.Opponent.GoodMoves") },
+          { value: "handBrain", label: t("Board.Opponent.BrainHand") },
         ]}
       />
-      {settings.mode === "goodMoves" && (
+      {settings.mode !== "none" && (
         <Stack>
           <Text size="sm" c="dimmed">
-            {t("Board.Opponent.GoodMovesHint")}
+            {settings.mode === "goodMoves"
+              ? t("Board.Opponent.GoodMovesHint")
+              : t("Board.Opponent.BrainHandHint")}
           </Text>
           <EnginesSelect
             engine={selectedEngine}
@@ -89,22 +91,24 @@ export function GoodMovesSettings({
               { value: "onDemand", label: t("Board.Opponent.AssistanceOnDemand") },
             ]}
           />
-          <NumberInput
-            label={t("Board.Opponent.GoodMovesThreshold")}
-            min={0}
-            max={50}
-            step={1}
-            value={settings.threshold}
-            disabled={disabled}
-            onChange={(value) => {
-              if (typeof value === "number" && Number.isFinite(value)) {
-                setSettings((prev) => ({
-                  ...prev,
-                  threshold: Math.max(0, Math.min(50, value)),
-                }));
-              }
-            }}
-          />
+          {settings.mode === "goodMoves" && (
+            <NumberInput
+              label={t("Board.Opponent.GoodMovesThreshold")}
+              min={0}
+              max={50}
+              step={1}
+              value={settings.threshold}
+              disabled={disabled}
+              onChange={(value) => {
+                if (typeof value === "number" && Number.isFinite(value)) {
+                  setSettings((prev) => ({
+                    ...prev,
+                    threshold: Math.max(0, Math.min(50, value)),
+                  }));
+                }
+              }}
+            />
+          )}
           <NumberInput
             label={t("Board.Opponent.GoodMovesDepth")}
             description={t("Board.Opponent.GoodMovesDepthHint")}

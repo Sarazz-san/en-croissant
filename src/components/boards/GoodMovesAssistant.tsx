@@ -5,9 +5,11 @@ import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, events } from "@/bindings";
+import { getBestMovePieceType, type BrainHandPiece } from "@/utils/brainHand";
 import { getBestMoves, type LocalEngine } from "@/utils/engines";
 import { filterGoodMoves } from "@/utils/goodMoves";
 import { unwrap } from "@/utils/unwrap";
+import { BrainHandAssistant } from "./BrainHandAssistant";
 import type { OpponentSettings } from "./OpponentForm";
 import { gameAssistantSettingsAtom } from "./GoodMovesSettings";
 
@@ -26,7 +28,9 @@ export function GoodMovesAssistant({
   position,
   engine,
   players,
+  brainHandPiece,
   onSuggestions,
+  onBrainHandPiece,
 }: {
   tab: string;
   gameId: string | null;
@@ -34,7 +38,9 @@ export function GoodMovesAssistant({
   position: Chess | null;
   engine: LocalEngine | null;
   players: { white: OpponentSettings; black: OpponentSettings };
+  brainHandPiece: BrainHandPiece | null;
   onSuggestions: (moves: string[]) => void;
+  onBrainHandPiece: (piece: BrainHandPiece | null) => void;
 }) {
   const { t } = useTranslation();
   const settings = useAtomValue(gameAssistantSettingsAtom);
@@ -62,7 +68,7 @@ export function GoodMovesAssistant({
   const positionKey = `${gameId ?? ""}:${positionFen}`;
   const canAssist =
     gameState === "playing" &&
-    settings.mode === "goodMoves" &&
+    settings.mode !== "none" &&
     position !== null &&
     position?.isEnd() === false &&
     players[position.turn].type === "human" &&
@@ -82,10 +88,11 @@ export function GoodMovesAssistant({
     requestedPositionRef.current = null;
     setLoading(false);
     onSuggestions([]);
+    onBrainHandPiece(null);
     const active = activeProcessRef.current;
     activeProcessRef.current = null;
     if (active) void killProcess(active);
-  }, [killProcess, onSuggestions]);
+  }, [killProcess, onBrainHandPiece, onSuggestions]);
 
   const request = useCallback(() => {
     requestedPositionRef.current = positionKey;
@@ -106,10 +113,11 @@ export function GoodMovesAssistant({
       tab,
       token,
     };
-    const multipv = Math.min(4, legalMoveCount);
+    const multipv = settings.mode === "goodMoves" ? Math.min(4, legalMoveCount) : 1;
     const fen = positionFen;
     activeProcessRef.current = process;
     onSuggestions([]);
+    onBrainHandPiece(null);
 
     let unlisten: (() => void) | null = null;
     let cancelled = false;
@@ -128,9 +136,15 @@ export function GoodMovesAssistant({
             return;
           }
 
-          onSuggestions(
-            filterGoodMoves(payload.bestLines, legalMoveCount, position.turn, settings.threshold),
-          );
+          if (settings.mode === "goodMoves") {
+            onSuggestions(
+              filterGoodMoves(payload.bestLines, legalMoveCount, position.turn, settings.threshold),
+            );
+            onBrainHandPiece(null);
+          } else {
+            onSuggestions([]);
+            onBrainHandPiece(getBestMovePieceType(payload.bestLines, position));
+          }
           if (payload.progress >= 100) {
             setLoading(false);
             activeProcessRef.current = null;
@@ -160,6 +174,7 @@ export function GoodMovesAssistant({
           tokenRef.current += 1;
           unlisten?.();
           onSuggestions([]);
+          onBrainHandPiece(null);
           activeProcessRef.current = null;
           void killProcess(process);
         }
@@ -173,6 +188,7 @@ export function GoodMovesAssistant({
       tokenRef.current += 1;
       setLoading(false);
       onSuggestions([]);
+      onBrainHandPiece(null);
       if (unlisten) unlisten();
       const active = activeProcessRef.current;
       if (active?.token === token) {
@@ -188,6 +204,7 @@ export function GoodMovesAssistant({
     killProcess,
     legalMoveCount,
     onSuggestions,
+    onBrainHandPiece,
     position,
     positionFen,
     positionKey,
@@ -241,14 +258,23 @@ export function GoodMovesAssistant({
     [killProcess],
   );
 
-  if (
-    settings.mode !== "goodMoves" ||
-    settings.trigger !== "onDemand" ||
-    !canAssist ||
-    !isHumanTurn
-  ) {
+  if (settings.mode === "none" || !canAssist || !isHumanTurn) {
     return null;
   }
+
+  if (settings.mode === "handBrain") {
+    return (
+      <BrainHandAssistant
+        piece={brainHandPiece}
+        trigger={settings.trigger}
+        loading={loading}
+        disabled={legalMoveCount === 0}
+        onRequest={request}
+      />
+    );
+  }
+
+  if (settings.trigger !== "onDemand") return null;
 
   return (
     <Button variant="light" loading={loading} disabled={legalMoveCount === 0} onClick={request}>
