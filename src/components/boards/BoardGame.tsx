@@ -46,6 +46,7 @@ import {
   currentGameIdAtom,
   currentGameStateAtom,
   currentPlayersAtom,
+  enginesAtom,
   gameInputColorAtom,
   gameOpeningBookEnabledAtom,
   gameOpeningBookMaxPlyAtom,
@@ -56,6 +57,7 @@ import {
   tabsAtom,
 } from "@/state/atoms";
 import { positionFromFen } from "@/utils/chessops";
+import type { LocalEngine } from "@/utils/engines";
 import type { GameHeaders } from "@/utils/treeReducer";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
@@ -69,6 +71,8 @@ import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
 import { OpponentForm, type OpponentSettings } from "./OpponentForm";
 import { DEFAULT_ENGINE_STRENGTH_ELO } from "./EngineStrengthControl";
+import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSettings";
+import { GoodMovesAssistant } from "./GoodMovesAssistant";
 
 function gameResultToOutcome(result: GameResult): Outcome {
   if (result.type === "whiteWins") return "1-0";
@@ -105,6 +109,8 @@ function BoardGame() {
 
   const [player1Settings, setPlayer1Settings] = useAtom(gamePlayer1SettingsAtom);
   const [player2Settings, setPlayer2Settings] = useAtom(gamePlayer2SettingsAtom);
+  const [assistantSettings, setAssistantSettings] = useAtom(gameAssistantSettingsAtom);
+  const engines = useAtomValue(enginesAtom);
 
   function getPlayers() {
     let isPlayer1White = inputColor === "white";
@@ -139,6 +145,7 @@ function BoardGame() {
   const [whiteTime, setWhiteTime] = useState<number | null>(null);
   const [blackTime, setBlackTime] = useState<number | null>(null);
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
+  const [goodMoveSuggestions, setGoodMoveSuggestionsState] = useState<string[]>([]);
 
   const [logsOpened, toggleLogsOpened] = useToggle();
   const [logsColor, setLogsColor] = useState<"white" | "black">("white");
@@ -154,6 +161,20 @@ function BoardGame() {
     (players.black.type === "human" && players.white.type === "engine");
 
   const isHumanVsHuman = players.white.type === "human" && players.black.type === "human";
+  const assistantEngine =
+    engines?.find(
+      (engine): engine is LocalEngine =>
+        engine.type === "local" && engine.id === assistantSettings.engineId,
+    ) ?? null;
+  const defaultAssistantEngine =
+    (player1Settings.type === "engine" ? player1Settings.engine : null) ??
+    (player2Settings.type === "engine" ? player2Settings.engine : null) ??
+    engines?.find((engine): engine is LocalEngine => engine.type === "local") ??
+    null;
+
+  const setGoodMoveSuggestions = useCallback((moves: string[]) => {
+    setGoodMoveSuggestionsState(moves);
+  }, []);
 
   const fetchEngineLogs = useCallback(async () => {
     if (!gameId || !hasEngine) return;
@@ -287,6 +308,25 @@ function BoardGame() {
   async function startGame() {
     const playerSettings = getPlayers();
     setPlayers(playerSettings);
+    setGoodMoveSuggestionsState([]);
+
+    if (assistantSettings.mode === "goodMoves") {
+      const currentAssistantEngine = engines?.find(
+        (engine): engine is LocalEngine =>
+          engine.type === "local" && engine.id === assistantSettings.engineId,
+      );
+      const opponentEngine =
+        (playerSettings.white.type === "engine" ? playerSettings.white.engine : null) ??
+        (playerSettings.black.type === "engine" ? playerSettings.black.engine : null);
+      const defaultEngine =
+        opponentEngine ??
+        engines?.find((engine): engine is LocalEngine => engine.type === "local") ??
+        null;
+      const selectedEngine = currentAssistantEngine ?? defaultEngine;
+      if (selectedEngine && selectedEngine.id !== assistantSettings.engineId) {
+        setAssistantSettings((prev) => ({ ...prev, engineId: selectedEngine.id }));
+      }
+    }
 
     const boardOrientation =
       playerSettings.black.type === "human" && playerSettings.white.type === "engine"
@@ -612,6 +652,7 @@ function BoardGame() {
           selectedPiece={selectedPiece}
           cgRef={cgRef}
           enablePremoves={isPlayerVsEngine && gameState === "playing"}
+          goodMoveSuggestions={goodMoveSuggestions}
         />
       </Portal>
       <Portal target="#topRight" style={{ height: "100%", overflow: "hidden" }}>
@@ -733,6 +774,12 @@ function BoardGame() {
                               )}
                             </>
                           )}
+                          <GoodMovesSettings
+                            defaultEngine={defaultAssistantEngine}
+                            disabled={
+                              player1Settings.type === "engine" && player2Settings.type === "engine"
+                            }
+                          />
                         </Stack>
                       </Paper>
                     </Stack>
@@ -759,6 +806,17 @@ function BoardGame() {
                       >
                         {isEngineVsEngine ? "Abort" : "Resign"}
                       </Button>
+                    )}
+                    {gameState === "playing" && activeTab && (
+                      <GoodMovesAssistant
+                        tab={activeTab}
+                        gameId={gameId}
+                        gameState={gameState}
+                        position={pos}
+                        engine={assistantEngine ?? defaultAssistantEngine}
+                        players={players}
+                        onSuggestions={setGoodMoveSuggestions}
+                      />
                     )}
                     {gameState === "gameOver" && (
                       <Button variant="default" onClick={handleNewGame} leftSection={<IconPlus />}>

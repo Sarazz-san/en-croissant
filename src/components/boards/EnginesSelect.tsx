@@ -7,9 +7,11 @@ import type { LocalEngine } from "@/utils/engines";
 export function EnginesSelect({
   engine,
   setEngine,
+  disabled,
 }: {
   engine: LocalEngine | null;
   setEngine: (engine: LocalEngine | null) => void;
+  disabled?: boolean;
 }) {
   const allEngines = useAtomValue(enginesAtom);
   const engines = (allEngines ?? []).filter((e): e is LocalEngine => e.type === "local");
@@ -29,6 +31,7 @@ export function EnginesSelect({
   return (
     <Select
       allowDeselect={false}
+      disabled={disabled}
       data={engines?.map((engine) => ({
         label: engine.name,
         value: engine.id,

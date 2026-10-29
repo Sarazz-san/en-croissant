@@ -59,6 +59,7 @@ import FideInfo from "../databases/FideInfo";
 import { updateCardPerformance } from "../files/opening";
 import { arrowColors } from "../panels/analysis/BestMoves";
 import AnnotationHint from "./AnnotationHint";
+import { goodMoveShapes } from "./GoodMovesAssistant";
 import { BoardBar } from "./BoardBar";
 import Clock from "./Clock";
 import EvalBar from "./EvalBar";
@@ -83,6 +84,7 @@ interface ChessboardProps {
   onMove?: (uci: string) => void;
   cgRef?: React.Ref<ChessgroundRef>;
   enablePremoves?: boolean;
+  goodMoveSuggestions?: string[];
 }
 
 function Board({
@@ -98,6 +100,7 @@ function Board({
   onMove,
   cgRef,
   enablePremoves = false,
+  goodMoveSuggestions = [],
 }: ChessboardProps) {
   const { t } = useTranslation();
 
@@ -293,6 +296,8 @@ function Board({
       }
     }
   }
+
+  shapes.push(...goodMoveShapes(goodMoveSuggestions));
 
   // Variation arrows: show all children moves when there are alternatives
   if (showVariationArrows && !practicing && currentNode.children.length > 1) {
@@ -594,6 +599,12 @@ function Board({
                       key: "v",
                       color: "#9b59b6",
                       opacity: 0.8,
+                      lineWidth: 10,
+                    },
+                    goodMove: {
+                      key: "g",
+                      color: "#4b9b6b",
+                      opacity: 0.85,
                       lineWidth: 10,
                     },
                   } as unknown as DrawBrushes,
