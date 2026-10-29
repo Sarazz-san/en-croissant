@@ -14,6 +14,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useToggle } from "@mantine/hooks";
+import useSWRImmutable from "swr/immutable";
 import {
   IconArrowsExchange,
   IconFileText,
@@ -59,6 +60,11 @@ import {
 import { positionFromFen } from "@/utils/chessops";
 import type { LocalEngine } from "@/utils/engines";
 import type { GameHeaders } from "@/utils/treeReducer";
+import {
+  makeOpeningGameStart,
+  groupOpeningCatalog,
+  resolveOpeningSelection,
+} from "@/utils/openingStart";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
 import FileInput from "../common/FileInput";
@@ -74,6 +80,7 @@ import { DEFAULT_ENGINE_STRENGTH_ELO } from "./EngineStrengthControl";
 import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSettings";
 import { GoodMovesAssistant } from "./GoodMovesAssistant";
 import type { BrainHandPiece } from "@/utils/brainHand";
+import { gameOpeningStartSelectionAtom, OpeningStartSelector } from "./OpeningStartSelector";
 
 function gameResultToOutcome(result: GameResult): Outcome {
   if (result.type === "whiteWins") return "1-0";
@@ -111,7 +118,20 @@ function BoardGame() {
   const [player1Settings, setPlayer1Settings] = useAtom(gamePlayer1SettingsAtom);
   const [player2Settings, setPlayer2Settings] = useAtom(gamePlayer2SettingsAtom);
   const [assistantSettings, setAssistantSettings] = useAtom(gameAssistantSettingsAtom);
+  const [openingSelection] = useAtom(gameOpeningStartSelectionAtom);
   const engines = useAtomValue(enginesAtom);
+  const {
+    data: openingCatalog,
+    isLoading: isOpeningCatalogLoading,
+    error: openingCatalogError,
+  } = useSWRImmutable("engine-game-opening-catalog", async () => commands.getOpeningCatalog());
+  const openingFamilies = useMemo(
+    () => groupOpeningCatalog(openingCatalog ?? []),
+    [openingCatalog],
+  );
+  const selectedOpening = resolveOpeningSelection(openingFamilies, openingSelection);
+  const hasConfiguredEngine =
+    player1Settings.type === "engine" || player2Settings.type === "engine";
 
   function getPlayers() {
     let isPlayer1White = inputColor === "white";
@@ -308,11 +328,12 @@ function BoardGame() {
   }
 
   async function startGame() {
+    if (hasConfiguredEngine && openingSelection && !selectedOpening) return;
     const playerSettings = getPlayers();
     setPlayers(playerSettings);
     setGoodMoveSuggestionsState([]);
 
-    if (assistantSettings.mode === "goodMoves") {
+    if (assistantSettings.mode !== "none") {
       const currentAssistantEngine = engines?.find(
         (engine): engine is LocalEngine =>
           engine.type === "local" && engine.id === assistantSettings.engineId,
@@ -338,7 +359,9 @@ function BoardGame() {
     const newGameId = `${activeTab}-game`;
     setGameId(newGameId);
 
-    const initialMoves = getTreeMoves();
+    const openingForGame = hasConfiguredEngine ? selectedOpening : null;
+    const openingStart = makeOpeningGameStart(openingForGame);
+    const initialMoves = openingForGame ? openingStart.initialMoves : getTreeMoves();
 
     const config: GameConfig = {
       white: toPlayerConfig(playerSettings.white),
@@ -355,8 +378,13 @@ function BoardGame() {
             increment: playerSettings.black.timeControl.increment ?? 0,
           }
         : null,
-      initialFen: root.fen === INITIAL_FEN ? null : root.fen,
+      initialFen: openingForGame
+        ? openingStart.initialFen
+        : root.fen === INITIAL_FEN
+          ? null
+          : root.fen,
       initialMoves,
+      openingCatalogId: openingForGame?.id ?? null,
       openingBook:
         openingBookEnabled && openingBookPath
           ? { path: openingBookPath, maxPly: Math.max(1, openingBookMaxPly) }
@@ -418,6 +446,13 @@ function BoardGame() {
         time: timeStr,
         time_control: undefined,
         orientation: boardOrientation,
+        eco: openingForGame?.eco ?? null,
+        other: {
+          ...Object.fromEntries(
+            Object.entries(headers.other ?? {}).filter(([key]) => key !== "Opening"),
+          ),
+          ...(openingForGame ? { Opening: openingForGame.name } : {}),
+        },
       };
 
       if (sameTimeControl) {
@@ -776,6 +811,12 @@ function BoardGame() {
                               )}
                             </>
                           )}
+                          <OpeningStartSelector
+                            catalog={openingCatalog}
+                            loading={isOpeningCatalogLoading}
+                            error={openingCatalogError}
+                            disabled={!hasConfiguredEngine}
+                          />
                           <GoodMovesSettings
                             defaultEngine={defaultAssistantEngine}
                             disabled={
@@ -788,7 +829,15 @@ function BoardGame() {
                   </ScrollArea>
 
                   <Divider pb="sm" />
-                  <Button onClick={startGame} fullWidth variant="light" disabled={error !== null}>
+                  <Button
+                    onClick={startGame}
+                    fullWidth
+                    variant="light"
+                    disabled={
+                      error !== null ||
+                      (hasConfiguredEngine && openingSelection !== null && !selectedOpening)
+                    }
+                  >
                     {t("Board.Opponent.StartGame")}
                   </Button>
                 </Stack>
