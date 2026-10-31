@@ -38,9 +38,11 @@ function GameTable() {
   const setActiveTab = useSetAtom(activeTabAtom);
 
   const [debouncedQuery] = useDebouncedValue(query, 200);
-  const { data, error, isLoading, mutate } = useSWR(["games", file, debouncedQuery], () =>
-    query_games(file, debouncedQuery),
+  const { data, error, isLoading, isValidating, mutate } = useSWR(
+    ["games", file, debouncedQuery],
+    () => query_games(file, debouncedQuery),
   );
+  const isSearching = isLoading || isValidating || query !== debouncedQuery;
 
   const games = data?.data ?? [];
   const count = data?.count;
@@ -48,7 +50,7 @@ function GameTable() {
     file,
     query,
     games,
-    isLoading || query !== debouncedQuery,
+    isSearching,
     () => {
       setSelectedGame(undefined);
       setQuery({ ...query, options: { ...query.options!, page: 1 } });
@@ -94,7 +96,7 @@ function GameTable() {
           file={file}
           totalCount={totalCount}
           matchingCount={count ?? undefined}
-          loading={isLoading || query !== debouncedQuery}
+          loading={isSearching}
         />
       }
       table={
@@ -103,7 +105,7 @@ function GameTable() {
           withTableBorder
           highlightOnHover
           records={games}
-          fetching={isLoading}
+          fetching={isSearching}
           onRowDoubleClick={({ record }) => {
             void createTab({
               tab: {

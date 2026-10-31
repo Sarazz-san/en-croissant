@@ -109,6 +109,7 @@ pub fn opening_final_fens(filter: &OpeningFilter) -> Vec<String> {
     final_fens
 }
 
+#[cfg(test)]
 pub fn opening_candidate_subfens(filter: &OpeningFilter) -> Option<Vec<String>> {
     let fens = opening_final_fens(filter);
     if fens.len() < 2 {
@@ -145,6 +146,7 @@ pub fn opening_candidate_subfens(filter: &OpeningFilter) -> Option<Vec<String>> 
     Some(candidates)
 }
 
+#[cfg(test)]
 fn parse_piece_placement(placement: &str) -> Option<Vec<Option<char>>> {
     let mut squares = Vec::with_capacity(64);
     for rank in placement.split('/') {
@@ -167,6 +169,7 @@ fn parse_piece_placement(placement: &str) -> Option<Vec<Option<char>>> {
     (squares.len() == 64).then_some(squares)
 }
 
+#[cfg(test)]
 fn serialize_piece_placement(squares: &[Option<char>]) -> Option<String> {
     if squares.len() != 64 {
         return None;

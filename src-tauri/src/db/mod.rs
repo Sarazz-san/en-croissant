@@ -7,18 +7,20 @@ mod pgn;
 mod search;
 
 use crate::{db::models::*, error::Error, AppState};
-use aix_chess_compression::CompressionLevel as AixCompressionLevel;
+use aix_chess_compression::{
+    CompressionLevel as AixCompressionLevel, Decode, Decoder, EncodedGame,
+};
 use dashmap::mapref::entry::Entry;
 use duckdb::{params, AccessMode, Config, Connection, DuckdbConnectionManager};
 use r2d2::CustomizeConnection;
 use r2d2::Pool;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::fen::Fen;
+use shakmaty::{fen::Fen, CastlingMode, Chess, Color, FromSetup, Position};
 use specta::Type;
 
 use crate::opening::OpeningFilter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
 use std::{
@@ -685,6 +687,28 @@ fn build_game_where_clauses(query: &GameQuery) -> Vec<String> {
 
     if let Some(opening) = query.opening.as_ref() {
         let opening_fens = crate::opening::opening_final_fens(opening);
+        if opening.opening_id.is_empty() || opening_fens.is_empty() {
+            clauses.push("FALSE".to_string());
+        } else if let Some(fen) = opening_fens.first() {
+            clauses.push(format!(
+                "matches_fen(movedata, {}, COALESCE(fen, {}))",
+                sql_literal(fen),
+                sql_literal(crate::db::search::INITIAL_FEN)
+            ));
+        }
+    }
+
+    clauses
+}
+
+#[cfg(test)]
+fn build_legacy_opening_where_clauses(query: &GameQuery) -> Vec<String> {
+    let mut clauses = build_game_where_clauses(&GameQuery {
+        opening: None,
+        ..query.clone()
+    });
+    if let Some(opening) = query.opening.as_ref() {
+        let opening_fens = crate::opening::opening_final_fens(opening);
         if opening_fens.is_empty() {
             clauses.push("FALSE".to_string());
         } else {
@@ -715,7 +739,6 @@ fn build_game_where_clauses(query: &GameQuery) -> Vec<String> {
             clauses.push(clause);
         }
     }
-
     clauses
 }
 
@@ -798,6 +821,22 @@ pub async fn get_games(
     state: tauri::State<'_, AppState>,
 ) -> Result<QueryResponse<Vec<NormalizedGame>>, Error> {
     let db_pool = get_duckdb_pool(&state, &file)?;
+    if query
+        .opening
+        .as_ref()
+        .is_some_and(|opening| opening.opening_id.is_empty())
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            get_games_for_opening_family(db_pool, query)
+        })
+        .await
+        .map_err(|error| {
+            Error::from(std::io::Error::other(format!(
+                "Opening search task failed: {error}"
+            )))
+        })?;
+    }
+
     let db = db_pool.get()?;
 
     let query_options = query.options.clone().unwrap_or_default();
@@ -860,6 +899,268 @@ pub async fn get_games(
     };
 
     Ok(QueryResponse { data: games, count })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct OpeningPositionKey {
+    white: u64,
+    black: u64,
+    kings: u64,
+    queens: u64,
+    rooks: u64,
+    bishops: u64,
+    knights: u64,
+    pawns: u64,
+    white_to_move: bool,
+    castling_rights: u64,
+    ep_square: i8,
+}
+
+impl OpeningPositionKey {
+    fn from_position(position: &Chess) -> Self {
+        let board = position.board();
+        Self {
+            white: board.white().0,
+            black: board.black().0,
+            kings: board.kings().0,
+            queens: board.queens().0,
+            rooks: board.rooks().0,
+            bishops: board.bishops().0,
+            knights: board.knights().0,
+            pawns: board.pawns().0,
+            white_to_move: position.turn() == Color::White,
+            castling_rights: position.castles().castling_rights().0,
+            ep_square: position
+                .legal_ep_square()
+                .map(|square| square.to_u32() as i8)
+                .unwrap_or(-1),
+        }
+    }
+
+    fn from_fen(fen: &str) -> Result<Self, Error> {
+        let fen: Fen = fen.parse()?;
+        let setup = fen.as_setup();
+        let castling_mode = CastlingMode::detect(setup);
+        let position = Chess::from_setup(setup.clone(), castling_mode)?;
+        Ok(Self::from_position(&position))
+    }
+
+    fn pawn_home(self) -> u16 {
+        const SECOND_RANK: u64 = 0x0000_0000_0000_ff00;
+        const SEVENTH_RANK: u64 = 0x00ff_0000_0000_0000;
+        let white_pawns = self.pawns & self.white;
+        let black_pawns = self.pawns & self.black;
+        let white_home = ((white_pawns & SECOND_RANK) >> 8) as u8;
+        let black_home = ((black_pawns & SEVENTH_RANK) >> 48) as u8;
+        u16::from(white_home) | (u16::from(black_home) << 8)
+    }
+}
+
+struct OpeningFamilyTargets {
+    positions: HashSet<OpeningPositionKey>,
+    reachable_pawn_home: Vec<bool>,
+}
+
+impl OpeningFamilyTargets {
+    fn new(positions: HashSet<OpeningPositionKey>) -> Self {
+        let mut reachable_pawn_home = vec![false; 1 << 16];
+        for position in &positions {
+            reachable_pawn_home[position.pawn_home() as usize] = true;
+        }
+        for bit in 0..16 {
+            for mask in 0..reachable_pawn_home.len() {
+                if mask & (1 << bit) != 0 && reachable_pawn_home[mask ^ (1 << bit)] {
+                    reachable_pawn_home[mask] = true;
+                }
+            }
+        }
+        Self {
+            positions,
+            reachable_pawn_home,
+        }
+    }
+
+    fn can_reach(&self, position: &Chess) -> bool {
+        let key = OpeningPositionKey::from_position(position);
+        self.reachable_pawn_home[key.pawn_home() as usize]
+    }
+}
+
+fn opening_game_matches_any_position(
+    movedata: &[u8],
+    initial_fen: Option<&str>,
+    targets: &OpeningFamilyTargets,
+) -> Result<bool, Error> {
+    let encoded = EncodedGame::from_bytes(movedata).map_err(|error| {
+        Error::from(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Could not read encoded game: {error}"),
+        ))
+    })?;
+    let fen_for_decoder = if encoded.compression_level() == AixCompressionLevel::Low {
+        initial_fen
+    } else {
+        None
+    };
+    let initial_position = if let Some(fen) = fen_for_decoder {
+        let fen: Fen = fen.parse()?;
+        let setup = fen.as_setup();
+        Chess::from_setup(setup.clone(), CastlingMode::detect(setup))?
+    } else {
+        Chess::default()
+    };
+    if targets
+        .positions
+        .contains(&OpeningPositionKey::from_position(&initial_position))
+    {
+        return Ok(true);
+    }
+    if !targets.can_reach(&initial_position) {
+        return Ok(false);
+    }
+
+    let mut decoder =
+        Decoder::new_with_initial_fen(&encoded, fen_for_decoder).map_err(|error| {
+            Error::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("Could not decode game positions: {error}"),
+            ))
+        })?;
+    while let Some(position) = decoder.next_position() {
+        let position = position.map_err(|error| {
+            Error::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("Could not decode game positions: {error}"),
+            ))
+        })?;
+        let key = OpeningPositionKey::from_position(&position);
+        if targets.positions.contains(&key) {
+            return Ok(true);
+        }
+        if !targets.reachable_pawn_home[key.pawn_home() as usize] {
+            return Ok(false);
+        }
+    }
+
+    Ok(false)
+}
+
+fn get_games_for_opening_family(
+    db_pool: Arc<Pool<DuckdbConnectionManager>>,
+    query: GameQuery,
+) -> Result<QueryResponse<Vec<NormalizedGame>>, Error> {
+    let opening = query
+        .opening
+        .as_ref()
+        .expect("family-opening searches have an opening filter");
+    let target_positions = opening_family_target_positions(opening)?;
+    if target_positions.positions.is_empty() {
+        return Ok(QueryResponse {
+            data: Vec::new(),
+            count: (!query
+                .options
+                .as_ref()
+                .is_some_and(|options| options.skip_count))
+            .then_some(0),
+        });
+    }
+
+    let db = db_pool.get()?;
+    let matching_ids = collect_opening_family_ids(&db, &query, &target_positions)?;
+    let options = query.options.unwrap_or_default();
+    let count = (!options.skip_count).then_some(matching_ids.len() as i32);
+    if matching_ids.is_empty() {
+        return Ok(QueryResponse {
+            data: Vec::new(),
+            count,
+        });
+    }
+
+    let ids = matching_ids
+        .iter()
+        .map(i32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let pagination_sql = match (options.page, options.page_size) {
+        (None, None) => String::new(),
+        (page, page_size) => {
+            let page_size = page_size.unwrap_or(25) as i64;
+            let offset = page
+                .map(|page| (page.saturating_sub(1) as i64) * page_size)
+                .unwrap_or(0);
+            format!("LIMIT {page_size} OFFSET {offset}")
+        }
+    };
+    let data_sql = format!(
+        "SELECT
+            id,
+            event,
+            site,
+            strftime(utc_timestamp, '%Y.%m.%d') AS date,
+            strftime(utc_timestamp, '%H:%M:%S') AS time,
+            round,
+            fen,
+            white,
+            black,
+            white_rating,
+            black_rating,
+            white_title,
+            black_title,
+            result,
+            movedata,
+            annotations,
+            time_control,
+            ply_count
+        FROM games
+        WHERE id IN ({ids})
+        {}
+        {pagination_sql};",
+        build_game_order_clause(&options)
+    );
+    let games = db
+        .prepare(&data_sql)?
+        .query_map([], parse_normalized_game)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(QueryResponse { data: games, count })
+}
+
+fn opening_family_target_positions(opening: &OpeningFilter) -> Result<OpeningFamilyTargets, Error> {
+    let positions = crate::opening::opening_final_fens(opening)
+        .iter()
+        .map(|fen| OpeningPositionKey::from_fen(fen))
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(OpeningFamilyTargets::new(positions))
+}
+
+fn collect_opening_family_ids(
+    db: &Connection,
+    query: &GameQuery,
+    target_positions: &OpeningFamilyTargets,
+) -> Result<Vec<i32>, Error> {
+    let mut candidate_query = query.clone();
+    candidate_query.opening = None;
+    let candidate_clauses = build_game_where_clauses(&candidate_query);
+    let where_sql = if candidate_clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", candidate_clauses.join(" AND "))
+    };
+    let candidate_sql = format!("SELECT id, fen, movedata FROM games {where_sql}");
+    let mut statement = db.prepare(&candidate_sql)?;
+    let mut rows = statement.query([])?;
+    let mut matching_ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get::<_, i32>("id")?;
+        let initial_fen = row.get::<_, Option<String>>("fen")?;
+        let Some(movedata) = row.get::<_, Option<Vec<u8>>>("movedata")? else {
+            continue;
+        };
+        if opening_game_matches_any_position(&movedata, initial_fen.as_deref(), &target_positions)?
+        {
+            matching_ids.push(id);
+        }
+    }
+    Ok(matching_ids)
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -1533,6 +1834,9 @@ pub async fn merge_players(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aix_chess_compression::{Encode, Encoder};
+    use rand::{Rng, SeedableRng};
+    use shakmaty::{san::San, uci::UciMove, EnPassantMode};
     use std::time::Instant;
 
     fn opening_filter_test_db() -> Connection {
@@ -1577,6 +1881,144 @@ mod tests {
             .append_row(duckdb::appender_params_from_iter(game.database_values()))
             .unwrap();
         appender.flush().unwrap();
+    }
+
+    fn encode_benchmark_game(
+        opening_moves: &[String],
+        transposition_line: Option<&[&str]>,
+        rng: &mut rand::rngs::StdRng,
+    ) -> (Vec<u8>, u16) {
+        let mut position = Chess::default();
+        let mut encoder = Encoder::new(AixCompressionLevel::Low);
+        let mut ply_count = 0u16;
+
+        if let Some(line) = transposition_line {
+            for san_text in line {
+                let san: San = san_text.parse().unwrap();
+                let chess_move = san.to_move(&position).unwrap();
+                encoder.encode_move(chess_move.clone()).unwrap();
+                position.play_unchecked(chess_move);
+                ply_count += 1;
+            }
+        } else {
+            for uci_text in opening_moves {
+                let uci: UciMove = uci_text.parse().unwrap();
+                let chess_move = uci.to_move(&position).unwrap();
+                encoder.encode_move(chess_move.clone()).unwrap();
+                position.play_unchecked(chess_move);
+                ply_count += 1;
+            }
+        }
+
+        let target_plies = ply_count + rng.gen_range(8..16);
+        while ply_count < target_plies {
+            let legal_moves = position.legal_moves();
+            if legal_moves.is_empty() {
+                break;
+            }
+            let chess_move = legal_moves[rng.gen_range(0..legal_moves.len())].clone();
+            encoder.encode_move(chess_move.clone()).unwrap();
+            position.play_unchecked(chess_move);
+            ply_count += 1;
+        }
+
+        (encoder.finish().into_bytes(), ply_count)
+    }
+
+    fn append_benchmark_games(db: &Connection, count: usize) -> usize {
+        let catalog = crate::opening::get_opening_catalog();
+        let usable_openings = catalog
+            .iter()
+            .filter(|opening| {
+                let Ok(fen) = opening.final_fen.parse::<Fen>() else {
+                    return false;
+                };
+                let setup = fen.as_setup();
+                Chess::from_setup(setup.clone(), CastlingMode::detect(setup))
+                    .is_ok_and(|position| !position.legal_moves().is_empty())
+            })
+            .collect::<Vec<_>>();
+        let transpositions: [&[&str]; 2] = [
+            &[
+                "e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6",
+            ],
+            &[
+                "e4", "c5", "Nf3", "Nf6", "d4", "cxd4", "Nxd4", "d6", "Nc3", "a6",
+            ],
+        ];
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0x5eed_f5b);
+        let mut unique_games = HashSet::with_capacity(count);
+        let mut appender = game_appender(db).unwrap();
+
+        for index in 0..count {
+            let mut attempt = 0;
+            let (movedata, ply_count) = loop {
+                let opening = usable_openings[(index + attempt) % usable_openings.len()];
+                let transposition = (index % 31 == 0 && attempt == 0)
+                    .then(|| transpositions[(index / 31) % transpositions.len()]);
+                let game = encode_benchmark_game(&opening.moves, transposition, &mut rng);
+                if unique_games.insert(game.0.clone()) {
+                    break game;
+                }
+                attempt += 1;
+                assert!(
+                    attempt < usable_openings.len(),
+                    "could not generate unique game"
+                );
+            };
+            let (white, black) = if index % 20 == 0 {
+                ("Opponent".to_string(), "Carlsen".to_string())
+            } else if index % 20 == 1 {
+                ("Carlsen".to_string(), "Opponent".to_string())
+            } else {
+                (format!("White {index}"), format!("Black {index}"))
+            };
+            let values: Vec<duckdb::types::Value> = vec![
+                Some(format!("Seeded opening game {index}")).into(),
+                Some("Benchmark".to_string()).into(),
+                None::<String>.into(),
+                None::<String>.into(),
+                Some(white).into(),
+                Some(black).into(),
+                Some(2000i16).into(),
+                Some(2000i16).into(),
+                None::<String>.into(),
+                None::<String>.into(),
+                Some("*".to_string()).into(),
+                None::<String>.into(),
+                ply_count.into(),
+                duckdb::types::Value::Null,
+                duckdb::types::Value::Blob(movedata),
+                duckdb::types::Value::Null,
+            ];
+            appender
+                .append_row(duckdb::appender_params_from_iter(values))
+                .unwrap();
+        }
+        appender.flush().unwrap();
+        unique_games.len()
+    }
+
+    fn matching_ids_from_sql(db: &Connection, query: &GameQuery, legacy: bool) -> Vec<i32> {
+        let clauses = if legacy {
+            build_legacy_opening_where_clauses(query)
+        } else {
+            build_game_where_clauses(query)
+        };
+        let sql = format!(
+            "SELECT id FROM games {}",
+            if clauses.is_empty() {
+                String::new()
+            } else {
+                format!("WHERE {}", clauses.join(" AND "))
+            }
+        );
+        db.prepare(&sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, i32>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
     }
 
     #[test]
@@ -1680,7 +2122,7 @@ mod tests {
                 sides: Some(sides),
                 ..GameQuery::default()
             };
-            let clauses = build_game_where_clauses(&query);
+            let clauses = build_legacy_opening_where_clauses(&query);
             assert!(clauses.iter().any(|clause| clause == expected));
             let opening_clause = clauses
                 .iter()
@@ -1749,61 +2191,39 @@ mod tests {
             .into_iter()
             .find(|entry| entry.name == "Sicilian Defense: Najdorf Variation")
             .unwrap();
-        let clauses = build_game_where_clauses(&GameQuery {
+        let query = GameQuery {
             opening: Some(crate::opening::OpeningFilter {
                 family: opening.family,
                 opening_id: opening.id,
             }),
             ..GameQuery::default()
-        });
-        let count: i32 = db
-            .query_row(
-                &format!("SELECT COUNT(*) FROM games WHERE {}", clauses.join(" AND ")),
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1);
+        };
+        let targets = opening_family_target_positions(query.opening.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            collect_opening_family_ids(&db, &query, &targets)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
     #[ignore = "local performance measurement; requires the bundled aixchess extension"]
     fn benchmark_opening_filter_queries() {
-        let db = opening_filter_test_db();
-        let italian = pgn::parse_single_game(
-            "[White \"Other\"]\n[Black \"Opponent\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *",
-        )
-        .unwrap()
-        .database_values();
-        let sicilian_white = pgn::parse_single_game(
-            "[White \"Carlsen\"]\n[Black \"Opponent\"]\n[Result \"*\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *",
-        )
-        .unwrap()
-        .database_values();
-        let sicilian_black = pgn::parse_single_game(
-            "[White \"Opponent\"]\n[Black \"Carlsen\"]\n[Result \"*\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *",
-        )
-        .unwrap()
-        .database_values();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("opening-filter-benchmark.duckdb");
+        let extension_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../aixchess.duckdb_extension");
         {
-            let mut appender = game_appender(&db).unwrap();
-            for index in 0..25_000 {
-                let values = if index % 5 == 0 {
-                    if index % 2 == 0 {
-                        sicilian_black.clone()
-                    } else {
-                        sicilian_white.clone()
-                    }
-                } else {
-                    italian.clone()
-                };
-                appender
-                    .append_row(duckdb::appender_params_from_iter(values))
-                    .unwrap();
-            }
-            appender.flush().unwrap();
+            let config = Config::default().allow_unsigned_extensions().unwrap();
+            let db = Connection::open_with_flags(&path, config).unwrap();
+            load_aixchess_extension(&db, &extension_path).unwrap();
+            db.execute_batch(include_str!("init-database.sql")).unwrap();
+            assert_eq!(append_benchmark_games(&db, 25_000), 25_000);
         }
 
+        let pool = Arc::new(create_duckdb_pool(&path, &extension_path).unwrap());
+        let db = pool.get().unwrap();
         let catalog = crate::opening::get_opening_catalog();
         let variant = catalog
             .iter()
@@ -1843,19 +2263,69 @@ mod tests {
             ),
         ];
 
-        println!("benchmark games=25000 sicilian_fens={}", family_fens.len());
-        for (name, query) in queries {
-            let sql = format!(
-                "SELECT COUNT(*) FROM games WHERE {}",
-                build_game_where_clauses(&query).join(" AND ")
-            );
+        println!(
+            "benchmark games=25000 distinct_moves=25000 sicilian_fens={}",
+            family_fens.len()
+        );
+        for (name, query) in &queries {
             let started = Instant::now();
-            let count: i32 = db.query_row(&sql, [], |row| row.get(0)).unwrap();
+            let before = matching_ids_from_sql(&db, query, true);
+            let before_elapsed = started.elapsed();
+            let (after, after_elapsed) = if query
+                .opening
+                .as_ref()
+                .is_some_and(|opening| !opening.opening_id.is_empty())
+            {
+                let started = Instant::now();
+                let ids = matching_ids_from_sql(&db, query, false);
+                (ids, started.elapsed())
+            } else {
+                let targets =
+                    opening_family_target_positions(query.opening.as_ref().unwrap()).unwrap();
+                let started = Instant::now();
+                let ids = collect_opening_family_ids(&db, query, &targets).unwrap();
+                (ids, started.elapsed())
+            };
+            assert_eq!(
+                before.iter().copied().collect::<HashSet<_>>(),
+                after.iter().copied().collect::<HashSet<_>>(),
+                "optimized search returned different games for {name}"
+            );
             println!(
-                "{name}: count={count} elapsed_ms={}",
-                started.elapsed().as_millis()
+                "{name}: count={} before_ms={} after_ms={}",
+                after.len(),
+                before_elapsed.as_millis(),
+                after_elapsed.as_millis(),
             );
         }
+    }
+
+    #[test]
+    fn opening_family_matches_custom_initial_fen() {
+        let db = opening_filter_test_db();
+        let mut initial = Chess::default();
+        for san_text in ["e4", "c5"] {
+            let san: San = san_text.parse().unwrap();
+            initial.play_unchecked(san.to_move(&initial).unwrap());
+        }
+        let custom_fen = Fen::from_position(&initial, EnPassantMode::Legal).to_string();
+        let pgn = format!(
+            "[SetUp \"1\"]\n[FEN \"{custom_fen}\"]\n[White \"Carlsen\"]\n[Black \"Opponent\"]\n[Result \"*\"]\n\n2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *"
+        );
+        append_test_pgn(&db, &pgn);
+
+        let query = GameQuery {
+            opening: Some(crate::opening::OpeningFilter {
+                family: "Sicilian Defense".to_string(),
+                opening_id: String::new(),
+            }),
+            ..GameQuery::default()
+        };
+        let targets = opening_family_target_positions(query.opening.as_ref().unwrap()).unwrap();
+        let optimized = collect_opening_family_ids(&db, &query, &targets).unwrap();
+        let legacy = matching_ids_from_sql(&db, &query, true);
+        assert_eq!(optimized, legacy);
+        assert_eq!(optimized.len(), 1);
     }
 
     #[test]
