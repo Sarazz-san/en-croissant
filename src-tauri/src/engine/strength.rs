@@ -4,7 +4,7 @@ use super::{EngineOption, GoMode};
 
 pub const MIN_STRENGTH_ELO: u16 = 400;
 pub const MAX_STRENGTH_ELO: u16 = 3200;
-pub const DEFAULT_STRENGTH_ELO: u16 = 1800;
+pub const DEFAULT_STRENGTH_ELO: u16 = MAX_STRENGTH_ELO;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchLimits {
@@ -73,6 +73,10 @@ pub fn configure_strength(
     requested_elo: u16,
 ) -> (Vec<EngineOption>, Option<SearchLimits>) {
     let requested_elo = requested_elo.clamp(MIN_STRENGTH_ELO, MAX_STRENGTH_ELO);
+    if requested_elo == MAX_STRENGTH_ELO {
+        return (Vec::new(), None);
+    }
+
     let has_limit_strength = options.iter().any(|option| {
         matches!(
             option,
@@ -158,6 +162,24 @@ mod tests {
             ]
         );
         assert_eq!(limits, None);
+    }
+
+    #[test]
+    fn default_maximum_strength_leaves_engines_unrestricted() {
+        assert_eq!(DEFAULT_STRENGTH_ELO, MAX_STRENGTH_ELO);
+
+        let skill_options = vec![UciOptionConfig::Spin {
+            name: "Skill Level".to_string(),
+            default: Some(20),
+            min: Some(0),
+            max: Some(20),
+        }];
+
+        for engine_options in [options(), skill_options, Vec::new()] {
+            let (settings, limits) = configure_strength(&engine_options, DEFAULT_STRENGTH_ELO);
+            assert!(settings.is_empty());
+            assert_eq!(limits, None);
+        }
     }
 
     #[test]

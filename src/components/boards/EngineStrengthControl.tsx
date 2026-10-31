@@ -1,7 +1,7 @@
 import { Group, Slider, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
-export const DEFAULT_ENGINE_STRENGTH_ELO = 1800;
+export const DEFAULT_ENGINE_STRENGTH_ELO = 3200;
 
 export function EngineStrengthControl({
   value,
