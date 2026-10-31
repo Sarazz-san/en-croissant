@@ -16,6 +16,8 @@ use r2d2::Pool;
 use serde::{Deserialize, Serialize};
 use shakmaty::fen::Fen;
 use specta::Type;
+
+use crate::opening::OpeningFilter;
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
@@ -523,6 +525,8 @@ pub struct GameQuery {
     #[specta(optional)]
     pub options: Option<QueryOptions<GameSort>>,
     #[specta(optional)]
+    pub opening: Option<OpeningFilter>,
+    #[specta(optional)]
     pub player1: Option<String>,
     #[specta(optional)]
     pub player2: Option<String>,
@@ -676,6 +680,39 @@ fn build_game_where_clauses(query: &GameQuery) -> Vec<String> {
                 "scoutfish_query(movedata, {}, fen)",
                 sql_literal(&position.fen)
             ));
+        }
+    }
+
+    if let Some(opening) = query.opening.as_ref() {
+        let opening_fens = crate::opening::opening_final_fens(opening);
+        if opening_fens.is_empty() {
+            clauses.push("FALSE".to_string());
+        } else {
+            let disjuncts = opening_fens
+                .iter()
+                .map(|fen| {
+                    format!(
+                        "matches_fen(movedata, {}, COALESCE(fen, {}))",
+                        sql_literal(fen),
+                        sql_literal(crate::db::search::INITIAL_FEN)
+                    )
+                })
+                .collect::<Vec<_>>();
+            let positions = format!("({})", disjuncts.join(" OR "));
+            let clause = crate::opening::opening_candidate_subfens(opening)
+                .map(|subfens| {
+                    let query_json = format!(
+                        r#"{{"sub-fen":{}}}"#,
+                        serde_json::to_string(&subfens).expect("sub-FENs are serializable")
+                    );
+                    format!(
+                        "CASE WHEN scoutfish_query(movedata, {}, COALESCE(fen, {})) THEN {positions} ELSE FALSE END",
+                        sql_literal(&query_json),
+                        sql_literal(crate::db::search::INITIAL_FEN)
+                    )
+                })
+                .unwrap_or(positions);
+            clauses.push(clause);
         }
     }
 
@@ -1496,6 +1533,51 @@ pub async fn merge_players(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    fn opening_filter_test_db() -> Connection {
+        let config = Config::default().allow_unsigned_extensions().unwrap();
+        let db = Connection::open_in_memory_with_flags(config).unwrap();
+        let extension_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../aixchess.duckdb_extension");
+        load_aixchess_extension(&db, &extension_path).unwrap();
+        db.execute_batch(include_str!("init-database.sql")).unwrap();
+        db
+    }
+
+    fn pgn_from_san_moves(white: &str, black: &str, moves: &[&str]) -> String {
+        use shakmaty::{san::San, Chess, Position};
+
+        let mut position = Chess::default();
+        let mut movetext = Vec::new();
+        for san_text in moves {
+            let san: San = san_text.parse().unwrap();
+            let chess_move = san.to_move(&position).unwrap();
+            let prefix = if position.turn() == shakmaty::Color::White {
+                format!("{}.", position.fullmoves())
+            } else {
+                String::new()
+            };
+            movetext.push(format!(
+                "{prefix}{}",
+                shakmaty::san::SanPlus::from_move(position.clone(), chess_move.clone())
+            ));
+            position.play_unchecked(chess_move);
+        }
+        format!(
+            "[White \"{white}\"]\n[Black \"{black}\"]\n[Result \"*\"]\n\n{} *",
+            movetext.join(" ")
+        )
+    }
+
+    fn append_test_pgn(db: &Connection, pgn: &str) {
+        let game = pgn::parse_single_game(pgn).unwrap();
+        let mut appender = game_appender(db).unwrap();
+        appender
+            .append_row(duckdb::appender_params_from_iter(game.database_values()))
+            .unwrap();
+        appender.flush().unwrap();
+    }
 
     #[test]
     fn game_ids_survive_checkpoints_reopening_and_compaction() {
@@ -1579,6 +1661,201 @@ mod tests {
             assert_eq!(matches, expected, "query {query:?} against {name:?}");
         }
         assert!(name_search_clauses(" ,.- ").is_empty());
+    }
+
+    #[test]
+    fn opening_filter_clauses_combine_with_player_and_player_color() {
+        let opening = crate::opening::OpeningFilter {
+            family: "Sicilian Defense".to_string(),
+            opening_id: String::new(),
+        };
+        for (sides, expected) in [
+            (Sides::WhiteBlack, "white = 'Carlsen'"),
+            (Sides::BlackWhite, "black = 'Carlsen'"),
+            (Sides::Any, "(white = 'Carlsen' OR black = 'Carlsen')"),
+        ] {
+            let query = GameQuery {
+                opening: Some(opening.clone()),
+                player1: Some("Carlsen".to_string()),
+                sides: Some(sides),
+                ..GameQuery::default()
+            };
+            let clauses = build_game_where_clauses(&query);
+            assert!(clauses.iter().any(|clause| clause == expected));
+            let opening_clause = clauses
+                .iter()
+                .find(|clause| clause.contains("matches_fen"))
+                .unwrap();
+            assert!(opening_clause.contains(" OR "));
+            assert_eq!(clauses.len(), 2);
+        }
+    }
+
+    #[test]
+    fn opening_filter_uses_a_single_fen_for_a_variant_and_no_filter_is_unchanged() {
+        let variant = crate::opening::get_opening_catalog()
+            .into_iter()
+            .find(|entry| entry.name == "Sicilian Defense: Najdorf Variation")
+            .unwrap();
+        let query = GameQuery {
+            opening: Some(crate::opening::OpeningFilter {
+                family: variant.family,
+                opening_id: variant.id,
+            }),
+            ..GameQuery::default()
+        };
+        let clauses = build_game_where_clauses(&query);
+        assert_eq!(clauses.len(), 1);
+        assert_eq!(clauses[0].matches("matches_fen").count(), 1);
+        assert!(!clauses[0].contains(" OR "));
+        assert!(build_game_where_clauses(&GameQuery::default()).is_empty());
+    }
+
+    #[test]
+    fn opening_final_position_can_be_reached_by_a_transposition() {
+        use shakmaty::{san::San, Chess, Position};
+
+        fn final_position(moves: &[&str]) -> String {
+            let mut position = Chess::default();
+            for san in moves {
+                let san: San = san.parse().unwrap();
+                position.play_unchecked(san.to_move(&position).unwrap());
+            }
+            shakmaty::fen::Fen::from_position(&position, shakmaty::EnPassantMode::Legal).to_string()
+        }
+
+        let line_a = [
+            "e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6",
+        ];
+        let line_b = [
+            "e4", "c5", "Nf3", "Nf6", "d4", "cxd4", "Nxd4", "d6", "Nc3", "a6",
+        ];
+        assert_eq!(final_position(&line_a), final_position(&line_b));
+    }
+
+    #[test]
+    fn opening_filter_matches_a_transposed_game_in_a_duckdb_database() {
+        let db = opening_filter_test_db();
+        let game = pgn_from_san_moves(
+            "Carlsen",
+            "Opponent",
+            &[
+                "e4", "c5", "Nf3", "Nf6", "d4", "cxd4", "Nxd4", "d6", "Nc3", "a6",
+            ],
+        );
+        append_test_pgn(&db, &game);
+
+        let opening = crate::opening::get_opening_catalog()
+            .into_iter()
+            .find(|entry| entry.name == "Sicilian Defense: Najdorf Variation")
+            .unwrap();
+        let clauses = build_game_where_clauses(&GameQuery {
+            opening: Some(crate::opening::OpeningFilter {
+                family: opening.family,
+                opening_id: opening.id,
+            }),
+            ..GameQuery::default()
+        });
+        let count: i32 = db
+            .query_row(
+                &format!("SELECT COUNT(*) FROM games WHERE {}", clauses.join(" AND ")),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    #[ignore = "local performance measurement; requires the bundled aixchess extension"]
+    fn benchmark_opening_filter_queries() {
+        let db = opening_filter_test_db();
+        let italian = pgn::parse_single_game(
+            "[White \"Other\"]\n[Black \"Opponent\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *",
+        )
+        .unwrap()
+        .database_values();
+        let sicilian_white = pgn::parse_single_game(
+            "[White \"Carlsen\"]\n[Black \"Opponent\"]\n[Result \"*\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *",
+        )
+        .unwrap()
+        .database_values();
+        let sicilian_black = pgn::parse_single_game(
+            "[White \"Opponent\"]\n[Black \"Carlsen\"]\n[Result \"*\"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *",
+        )
+        .unwrap()
+        .database_values();
+        {
+            let mut appender = game_appender(&db).unwrap();
+            for index in 0..25_000 {
+                let values = if index % 5 == 0 {
+                    if index % 2 == 0 {
+                        sicilian_black.clone()
+                    } else {
+                        sicilian_white.clone()
+                    }
+                } else {
+                    italian.clone()
+                };
+                appender
+                    .append_row(duckdb::appender_params_from_iter(values))
+                    .unwrap();
+            }
+            appender.flush().unwrap();
+        }
+
+        let catalog = crate::opening::get_opening_catalog();
+        let variant = catalog
+            .iter()
+            .find(|entry| entry.name == "Sicilian Defense: Najdorf Variation")
+            .unwrap();
+        let family_filter = crate::opening::OpeningFilter {
+            family: "Sicilian Defense".to_string(),
+            opening_id: String::new(),
+        };
+        let family_fens = crate::opening::opening_final_fens(&family_filter);
+        let queries = [
+            (
+                "variant",
+                GameQuery {
+                    opening: Some(crate::opening::OpeningFilter {
+                        family: variant.family.clone(),
+                        opening_id: variant.id.clone(),
+                    }),
+                    ..GameQuery::default()
+                },
+            ),
+            (
+                "family",
+                GameQuery {
+                    opening: Some(family_filter.clone()),
+                    ..GameQuery::default()
+                },
+            ),
+            (
+                "family+player+black",
+                GameQuery {
+                    opening: Some(family_filter),
+                    player1: Some("Carlsen".to_string()),
+                    sides: Some(Sides::BlackWhite),
+                    ..GameQuery::default()
+                },
+            ),
+        ];
+
+        println!("benchmark games=25000 sicilian_fens={}", family_fens.len());
+        for (name, query) in queries {
+            let sql = format!(
+                "SELECT COUNT(*) FROM games WHERE {}",
+                build_game_where_clauses(&query).join(" AND ")
+            );
+            let started = Instant::now();
+            let count: i32 = db.query_row(&sql, [], |row| row.get(0)).unwrap();
+            println!(
+                "{name}: count={count} elapsed_ms={}",
+                started.elapsed().as_millis()
+            );
+        }
     }
 
     #[test]

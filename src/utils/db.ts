@@ -57,6 +57,7 @@ export function normalizeGameQuery(query: GameQuery): GameQuery {
             ? query.position
             : null;
     return {
+        opening: query.opening,
         player1: query.player1,
         range1: normalizeRange(query.range1),
         player2: query.player2,

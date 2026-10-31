@@ -16,10 +16,20 @@ import { DateInput } from "@mantine/dates";
 import { useDisclosure, useUncontrolled } from "@mantine/hooks";
 import { IconCheck, IconChevronDown, IconSearch, IconX } from "@tabler/icons-react";
 import dayjs from "dayjs";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { GameQuery, Outcome, Sides } from "@/bindings";
+import useSWRImmutable from "swr/immutable";
+import {
+  commands,
+  type GameQuery,
+  type OpeningCatalogEntry,
+  type Outcome,
+  type Sides,
+} from "@/bindings";
+import { groupOpeningCatalog } from "@/utils/openingStart";
+import { openingSelectionSummary } from "@/utils/openingFilter";
 import { EventSearchInput } from "./EventSearchInput";
+import { OpeningFilterSelector } from "./OpeningFilterSelector";
 import { PlayerSearchInput } from "./PlayerSearchInput";
 import { ScoutfishQueryModal } from "./ScoutfishQueryModal";
 import { SideInput } from "./SideInput";
@@ -126,6 +136,18 @@ export function GameFilters({
   actions,
 }: GameFiltersProps) {
   const { t } = useTranslation();
+  const {
+    data: openingCatalog,
+    error: openingCatalogError,
+    isLoading: openingCatalogLoading,
+  } = useSWRImmutable<OpeningCatalogEntry[]>("database-opening-filter-catalog", () =>
+    commands.getOpeningCatalog(),
+  );
+  const openingFamilies = useMemo(
+    () => groupOpeningCatalog(openingCatalog ?? []),
+    [openingCatalog],
+  );
+  const openingSummary = openingSelectionSummary(openingFamilies, query.opening ?? null);
   const [advancedSearchOpened, { open: openAdvancedSearchModal, close: closeAdvancedSearch }] =
     useDisclosure(false);
   const [positionFilterOpened, setPositionFilterOpened] = useState(false);
@@ -154,7 +176,8 @@ export function GameFilters({
       query.end_date ||
       query.outcome ||
       query.wanted_result ||
-      query.position
+      query.position ||
+      query.opening
     );
 
   const players = (
@@ -318,6 +341,17 @@ export function GameFilters({
       </Button>
     </Stack>
   );
+  const opening = (
+    <OpeningFilterSelector
+      catalog={openingCatalog}
+      loading={openingCatalogLoading}
+      error={openingCatalogError}
+      value={query.opening ?? null}
+      sides={query.sides}
+      onChange={(selection) => setQuery({ ...query, opening: selection ?? undefined })}
+      onSidesChange={(sides) => setQuery({ ...query, sides })}
+    />
+  );
   return (
     <Stack gap="sm">
       {alwaysExpanded ? (
@@ -327,6 +361,7 @@ export function GameFilters({
           {event}
           {dates}
           {result}
+          {opening}
           {!hidePositionSearch && position}
         </>
       ) : (
@@ -363,6 +398,14 @@ export function GameFilters({
               onClear={() => setQuery({ ...query, tournament: undefined })}
             >
               {event}
+            </FilterDropdown>
+            <FilterDropdown
+              label={t("Databases.Game.Filters.Opening", { defaultValue: "Opening" })}
+              active={!!query.opening}
+              summary={openingSummary}
+              onClear={() => setQuery({ ...query, opening: undefined })}
+            >
+              {opening}
             </FilterDropdown>
             <Menu
               opened={resultMenuOpened}

@@ -35,6 +35,13 @@ pub struct OpeningCatalogEntry {
     pub variant: Option<String>,
 }
 
+#[derive(Debug, Clone, Type, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct OpeningFilter {
+    pub family: String,
+    pub opening_id: String,
+}
+
 #[derive(Debug, Clone, Type, Serialize)]
 pub struct OutOpening {
     name: String,
@@ -79,6 +86,112 @@ pub fn get_opening_from_name(name: &str) -> Result<String, Error> {
         .find(|o| o.name == name)
         .map(|o| o.pgn.clone().expect("opening without pgn"))
         .ok_or_else(|| Error::NoOpeningFound)
+}
+
+pub fn opening_final_fens(filter: &OpeningFilter) -> Vec<String> {
+    let catalog = get_opening_catalog();
+    let mut final_fens = if !filter.opening_id.is_empty() {
+        catalog
+            .iter()
+            .find(|entry| entry.family == filter.family && entry.id == filter.opening_id)
+            .map(|entry| vec![entry.final_fen.clone()])
+            .unwrap_or_default()
+    } else {
+        catalog
+            .iter()
+            .filter(|entry| entry.family == filter.family)
+            .map(|entry| entry.final_fen.clone())
+            .collect()
+    };
+
+    final_fens.sort();
+    final_fens.dedup();
+    final_fens
+}
+
+pub fn opening_candidate_subfens(filter: &OpeningFilter) -> Option<Vec<String>> {
+    let fens = opening_final_fens(filter);
+    if fens.len() < 2 {
+        return None;
+    }
+
+    let placements = fens
+        .iter()
+        .map(|fen| parse_piece_placement(fen.split_whitespace().next()?))
+        .collect::<Option<Vec<_>>>()?;
+    let mut candidates = Vec::new();
+    for group in placements.chunks(16) {
+        let mut common = group[0].clone();
+        for placement in &group[1..] {
+            for (common_piece, piece) in common.iter_mut().zip(placement) {
+                if *common_piece != *piece {
+                    *common_piece = None;
+                }
+            }
+        }
+        if common.iter().any(Option::is_some) {
+            candidates.push(serialize_piece_placement(&common)?);
+        } else {
+            candidates.extend(
+                group
+                    .iter()
+                    .map(|placement| serialize_piece_placement(placement))
+                    .collect::<Option<Vec<_>>>()?,
+            );
+        }
+    }
+    candidates.sort();
+    candidates.dedup();
+    Some(candidates)
+}
+
+fn parse_piece_placement(placement: &str) -> Option<Vec<Option<char>>> {
+    let mut squares = Vec::with_capacity(64);
+    for rank in placement.split('/') {
+        let mut width = 0;
+        for symbol in rank.chars() {
+            if let Some(empty) = symbol.to_digit(10) {
+                width += empty as usize;
+                squares.extend(std::iter::repeat_n(None, empty as usize));
+            } else if symbol.is_ascii_alphabetic() {
+                width += 1;
+                squares.push(Some(symbol));
+            } else {
+                return None;
+            }
+        }
+        if width != 8 {
+            return None;
+        }
+    }
+    (squares.len() == 64).then_some(squares)
+}
+
+fn serialize_piece_placement(squares: &[Option<char>]) -> Option<String> {
+    if squares.len() != 64 {
+        return None;
+    }
+    let mut ranks = Vec::with_capacity(8);
+    for rank in squares.chunks_exact(8) {
+        let mut encoded = String::new();
+        let mut empty = 0;
+        for square in rank {
+            if let Some(piece) = square {
+                if empty > 0 {
+                    encoded.push(char::from_digit(empty, 10)?);
+                    empty = 0;
+                }
+                encoded.push(*piece);
+            } else {
+                empty += 1;
+            }
+        }
+        if empty > 0 {
+            encoded.push(char::from_digit(empty, 10)?);
+        }
+        ranks.push(encoded);
+    }
+    Some(ranks.join("/"))
 }
 
 #[tauri::command]
@@ -298,6 +411,59 @@ mod tests {
     #[test]
     fn opening_catalog_excludes_fischer_random_positions() {
         assert!(OPENING_CATALOG.iter().all(|opening| opening.eco != "FRC"));
+    }
+
+    #[test]
+    fn opening_filter_returns_one_position_for_a_variant_and_all_for_a_family() {
+        let variant = OPENING_CATALOG
+            .iter()
+            .find(|opening| opening.name == "Sicilian Defense: Najdorf Variation")
+            .unwrap();
+        let specific = opening_final_fens(&OpeningFilter {
+            family: variant.family.clone(),
+            opening_id: variant.id.clone(),
+        });
+        assert_eq!(specific, vec![variant.final_fen.clone()]);
+
+        let family = opening_final_fens(&OpeningFilter {
+            family: "Sicilian Defense".to_string(),
+            opening_id: String::new(),
+        });
+        assert!(family.len() > specific.len());
+        assert!(family.iter().all(|fen| !fen.is_empty()));
+    }
+
+    #[test]
+    fn opening_filter_rejects_an_unknown_variant() {
+        assert!(opening_final_fens(&OpeningFilter {
+            family: "Sicilian Defense".to_string(),
+            opening_id: "not-a-real-opening".to_string(),
+        })
+        .is_empty());
+    }
+
+    #[test]
+    fn opening_filter_candidate_subfens_cover_all_family_positions() {
+        let family = OpeningFilter {
+            family: "Sicilian Defense".to_string(),
+            opening_id: String::new(),
+        };
+        let candidate_subfens = opening_candidate_subfens(&family).unwrap();
+        let fens = opening_final_fens(&family);
+        assert!(candidate_subfens.len() < fens.len());
+        assert!(candidate_subfens.iter().all(|subfen| subfen.contains('/')));
+        for fen in fens {
+            let placement = parse_piece_placement(fen.split_whitespace().next().unwrap()).unwrap();
+            assert!(candidate_subfens.iter().any(|subfen| {
+                let candidate = parse_piece_placement(subfen).unwrap();
+                candidate
+                    .iter()
+                    .zip(&placement)
+                    .all(|(candidate_piece, piece)| {
+                        candidate_piece.is_none() || *candidate_piece == *piece
+                    })
+            }));
+        }
     }
 
     #[test]
