@@ -1613,3 +1613,26 @@ pub async fn get_game_engine_logs(
 ) -> Result<Vec<EngineLog>, Error> {
     state.game_manager.get_engine_logs(&game_id, &color).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PlayerConfig;
+
+    #[test]
+    fn ignores_legacy_engine_strength_field() {
+        let config: PlayerConfig = serde_json::from_str(
+            r#"{"type":"engine","name":"Engine","path":"engine.exe","strength_elo":800}"#,
+        )
+        .expect("legacy engine configuration should deserialize");
+
+        assert!(matches!(
+            config,
+            PlayerConfig::Engine {
+                name,
+                path,
+                options,
+                go: None,
+            } if name == "Engine" && path == "engine.exe" && options.is_empty()
+        ));
+    }
+}
