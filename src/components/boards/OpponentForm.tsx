@@ -15,7 +15,6 @@ import TimeInput, { type TimeType } from "@/components/common/TimeInput";
 import EngineSettingsForm from "@/components/panels/analysis/EngineSettingsForm";
 import type { TimeControlField } from "@/utils/clock";
 import type { EngineSettings, LocalEngine } from "@/utils/engines";
-import { DEFAULT_ENGINE_STRENGTH_ELO, EngineStrengthControl } from "./EngineStrengthControl";
 import { EnginesSelect } from "./EnginesSelect";
 
 export type OpponentSettings =
@@ -32,7 +31,6 @@ export type OpponentSettings =
       engine: LocalEngine | null;
       go: GoMode;
       engineSettings?: EngineSettings;
-      strengthElo?: number;
       timeUnit?: TimeType;
       incrementUnit?: TimeType;
     };
@@ -68,10 +66,6 @@ export function OpponentForm({
         type: "engine",
         engine: null,
         go: ("go" in prev && prev.go) || { t: "Depth", c: 24 },
-        strengthElo:
-          prev.type === "engine"
-            ? (prev.strengthElo ?? DEFAULT_ENGINE_STRENGTH_ELO)
-            : DEFAULT_ENGINE_STRENGTH_ELO,
       }));
     }
   }
@@ -118,10 +112,6 @@ export function OpponentForm({
               ...prev,
               engine,
               engineSettings: engine?.settings || undefined,
-              strengthElo:
-                prev.type === "engine"
-                  ? (prev.strengthElo ?? DEFAULT_ENGINE_STRENGTH_ELO)
-                  : DEFAULT_ENGINE_STRENGTH_ELO,
             }))
           }
         />
@@ -218,12 +208,6 @@ export function OpponentForm({
 
       {opponent.type === "engine" && (
         <Stack>
-          <EngineStrengthControl
-            value={opponent.strengthElo ?? DEFAULT_ENGINE_STRENGTH_ELO}
-            onChange={(strengthElo) =>
-              setOpponent((prev) => (prev.type === "engine" ? { ...prev, strengthElo } : prev))
-            }
-          />
           {!opponent.timeControl && (
             <GoModeInput
               gameMode

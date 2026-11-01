@@ -26,10 +26,7 @@ use tokio::{
 };
 
 use crate::{
-    engine::{
-        cap_go_mode, configure_strength, parse_fen_to_position, BaseEngine, EngineLog,
-        EngineOption, GoMode, PlayersTime, SearchLimits, DEFAULT_STRENGTH_ELO,
-    },
+    engine::{parse_fen_to_position, BaseEngine, EngineLog, EngineOption, GoMode, PlayersTime},
     error::Error,
 };
 
@@ -46,14 +43,8 @@ pub enum PlayerConfig {
         path: String,
         #[serde(default)]
         options: Vec<EngineOption>,
-        #[serde(default = "default_strength_elo")]
-        strength_elo: u16,
         go: Option<GoMode>,
     },
-}
-
-fn default_strength_elo() -> u16 {
-    DEFAULT_STRENGTH_ELO
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -196,8 +187,6 @@ struct GameController {
     clock: Option<ClockState>,
     white_engine: Option<Arc<Mutex<BaseEngine>>>,
     black_engine: Option<Arc<Mutex<BaseEngine>>>,
-    white_strength_limits: Option<SearchLimits>,
-    black_strength_limits: Option<SearchLimits>,
     shutdown_tx: Option<watch::Sender<bool>>,
     move_notify_tx: Option<tokio::sync::mpsc::Sender<()>>,
     engine_thinking: bool,
@@ -250,8 +239,6 @@ impl GameController {
             clock,
             white_engine: None,
             black_engine: None,
-            white_strength_limits: None,
-            black_strength_limits: None,
             shutdown_tx: None,
             move_notify_tx: None,
             engine_thinking: false,
@@ -641,24 +628,13 @@ impl GameManager {
         controller.polyglot_book = polyglot_book;
         controller.polyglot_max_ply = polyglot_max_ply;
 
-        if let PlayerConfig::Engine {
-            path,
-            options,
-            strength_elo,
-            ..
-        } = &config.white
-        {
+        if let PlayerConfig::Engine { path, options, .. } = &config.white {
             let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
-            let uci_options = engine.init_uci().await?;
+            engine.init_uci().await?;
             for opt in options {
                 if opt.name == "UCI_Chess960" {
                     continue;
                 }
-                engine.set_option(&opt.name, &opt.value).await?;
-            }
-            let (strength_options, strength_limits) =
-                configure_strength(&uci_options, *strength_elo);
-            for opt in strength_options {
                 engine.set_option(&opt.name, &opt.value).await?;
             }
             if castling_mode.is_chess960() {
@@ -667,27 +643,15 @@ impl GameManager {
                 engine.set_option("UCI_Chess960", "false").await?;
             }
             controller.white_engine = Some(Arc::new(Mutex::new(engine)));
-            controller.white_strength_limits = strength_limits;
         }
 
-        if let PlayerConfig::Engine {
-            path,
-            options,
-            strength_elo,
-            ..
-        } = &config.black
-        {
+        if let PlayerConfig::Engine { path, options, .. } = &config.black {
             let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
-            let uci_options = engine.init_uci().await?;
+            engine.init_uci().await?;
             for opt in options {
                 if opt.name == "UCI_Chess960" {
                     continue;
                 }
-                engine.set_option(&opt.name, &opt.value).await?;
-            }
-            let (strength_options, strength_limits) =
-                configure_strength(&uci_options, *strength_elo);
-            for opt in strength_options {
                 engine.set_option(&opt.name, &opt.value).await?;
             }
             if castling_mode.is_chess960() {
@@ -696,7 +660,6 @@ impl GameManager {
                 engine.set_option("UCI_Chess960", "false").await?;
             }
             controller.black_engine = Some(Arc::new(Mutex::new(engine)));
-            controller.black_strength_limits = strength_limits;
         }
 
         controller.reset_clock();
@@ -1501,12 +1464,6 @@ async fn request_engine_move(
             None => return Err(Error::EngineNotInitialized),
         };
 
-        let strength_limits = if turn == Color::White {
-            ctrl.white_strength_limits
-        } else {
-            ctrl.black_strength_limits
-        };
-
         let go = match player_config {
             PlayerConfig::Engine { go, .. } => go,
             _ => return Err(Error::NotEngineTurn),
@@ -1535,9 +1492,6 @@ async fn request_engine_move(
         } else {
             go.unwrap_or(GoMode::Depth(20))
         };
-        let go_mode = strength_limits
-            .map(|limits| cap_go_mode(go_mode.clone(), limits, current_time))
-            .unwrap_or(go_mode);
 
         (engine, go_mode, initial_fen, moves, turn)
     };
