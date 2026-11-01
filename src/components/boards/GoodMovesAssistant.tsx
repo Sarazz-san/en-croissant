@@ -8,6 +8,7 @@ import { commands, events } from "@/bindings";
 import { getBestMovePieceType, type BrainHandPiece } from "@/utils/brainHand";
 import { getBestMoves, type LocalEngine } from "@/utils/engines";
 import { filterGoodMoves } from "@/utils/goodMoves";
+import { assistanceForTurn, type PlayerAssistanceByColor } from "@/utils/playerAssistance";
 import { unwrap } from "@/utils/unwrap";
 import { BrainHandAssistant } from "./BrainHandAssistant";
 import type { OpponentSettings } from "./OpponentForm";
@@ -28,6 +29,7 @@ export function GoodMovesAssistant({
   position,
   engine,
   players,
+  assistancesByColor,
   brainHandPiece,
   onSuggestions,
   onBrainHandPiece,
@@ -38,12 +40,14 @@ export function GoodMovesAssistant({
   position: Chess | null;
   engine: LocalEngine | null;
   players: { white: OpponentSettings; black: OpponentSettings };
+  assistancesByColor: PlayerAssistanceByColor;
   brainHandPiece: BrainHandPiece | null;
   onSuggestions: (moves: string[]) => void;
   onBrainHandPiece: (piece: BrainHandPiece | null) => void;
 }) {
   const { t } = useTranslation();
   const settings = useAtomValue(gameAssistantSettingsAtom);
+  const activeAssistance = assistanceForTurn(assistancesByColor, position?.turn ?? null);
   const [requestNumber, setRequestNumber] = useState(0);
   const [loading, setLoading] = useState(false);
   const tokenRef = useRef(0);
@@ -68,7 +72,7 @@ export function GoodMovesAssistant({
   const positionKey = `${gameId ?? ""}:${positionFen}`;
   const canAssist =
     gameState === "playing" &&
-    settings.mode !== "none" &&
+    activeAssistance.mode !== "none" &&
     position !== null &&
     position?.isEnd() === false &&
     players[position.turn].type === "human" &&
@@ -103,7 +107,7 @@ export function GoodMovesAssistant({
   useEffect(() => {
     if (!canAssist || !gameId || !position || !engine || !isHumanTurn) return;
 
-    const automatic = settings.trigger === "automatic";
+    const automatic = activeAssistance.trigger === "automatic";
     if (!automatic && requestedPositionRef.current !== positionKey) return;
     if (legalMoveCount === 0) return;
 
@@ -113,7 +117,7 @@ export function GoodMovesAssistant({
       tab,
       token,
     };
-    const multipv = settings.mode === "goodMoves" ? Math.min(4, legalMoveCount) : 1;
+    const multipv = activeAssistance.mode === "goodMoves" ? Math.min(4, legalMoveCount) : 1;
     const fen = positionFen;
     activeProcessRef.current = process;
     onSuggestions([]);
@@ -136,7 +140,7 @@ export function GoodMovesAssistant({
             return;
           }
 
-          if (settings.mode === "goodMoves") {
+          if (activeAssistance.mode === "goodMoves") {
             onSuggestions(
               filterGoodMoves(payload.bestLines, legalMoveCount, position.turn, settings.threshold),
             );
@@ -210,10 +214,10 @@ export function GoodMovesAssistant({
     positionKey,
     players,
     requestNumber,
-    settings.depth,
-    settings.mode,
     settings.threshold,
-    settings.trigger,
+    settings.depth,
+    activeAssistance.mode,
+    activeAssistance.trigger,
     tab,
   ]);
 
@@ -258,15 +262,15 @@ export function GoodMovesAssistant({
     [killProcess],
   );
 
-  if (settings.mode === "none" || !canAssist || !isHumanTurn) {
+  if (activeAssistance.mode === "none" || !canAssist || !isHumanTurn) {
     return null;
   }
 
-  if (settings.mode === "handBrain") {
+  if (activeAssistance.mode === "handBrain") {
     return (
       <BrainHandAssistant
         piece={brainHandPiece}
-        trigger={settings.trigger}
+        trigger={activeAssistance.trigger}
         loading={loading}
         disabled={legalMoveCount === 0}
         onRequest={request}
@@ -274,7 +278,7 @@ export function GoodMovesAssistant({
     );
   }
 
-  if (settings.trigger !== "onDemand") return null;
+  if (activeAssistance.trigger !== "onDemand") return null;
 
   return (
     <Button variant="light" loading={loading} disabled={legalMoveCount === 0} onClick={request}>

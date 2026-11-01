@@ -1,114 +1,167 @@
 import { Divider, NumberInput, SegmentedControl, Stack, Text } from "@mantine/core";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
-import { EnginesSelect } from "./EnginesSelect";
+import { z } from "zod";
 import { enginesAtom } from "@/state/atoms";
+import { createZodStorage } from "@/state/utils";
+import {
+  DEFAULT_GAME_ASSISTANT_SETTINGS,
+  hasPlayerAssistance,
+  normalizeGameAssistantSettings,
+  resolvePlayerAssistance,
+  updatePlayerAssistance,
+  type GameAssistantSettingsValue,
+  type PlayerAssistance,
+  type PlayerSlot,
+} from "@/utils/playerAssistance";
 import type { LocalEngine } from "@/utils/engines";
-import { DEFAULT_GOOD_MOVE_DEPTH, DEFAULT_GOOD_MOVE_THRESHOLD } from "@/utils/goodMoves";
+import { EnginesSelect } from "./EnginesSelect";
 
-export type GameAssistantMode = "none" | "goodMoves" | "handBrain";
-export type GoodMovesTrigger = "automatic" | "onDemand";
+export type { GameAssistantMode, GoodMovesTrigger } from "@/utils/playerAssistance";
 
-export type GoodMovesSettingsValue = {
-  mode: GameAssistantMode;
-  trigger: GoodMovesTrigger;
-  threshold: number;
-  depth: number;
-  engineId: string | null;
-};
+const gameAssistantSettingsSchema: z.ZodType<GameAssistantSettingsValue, z.ZodTypeDef, unknown> = z
+  .unknown()
+  .transform(normalizeGameAssistantSettings);
 
-export const gameAssistantSettingsAtom = atomWithStorage<GoodMovesSettingsValue>(
+export const gameAssistantSettingsAtom = atomWithStorage<GameAssistantSettingsValue>(
   "game-assistant-settings",
-  {
-    mode: "none",
-    trigger: "automatic",
-    threshold: DEFAULT_GOOD_MOVE_THRESHOLD,
-    depth: DEFAULT_GOOD_MOVE_DEPTH,
-    engineId: null,
-  },
+  DEFAULT_GAME_ASSISTANT_SETTINGS,
+  createZodStorage(gameAssistantSettingsSchema, localStorage),
 );
 
-export function GoodMovesSettings({
-  defaultEngine,
-  disabled,
+const modeOptions = [
+  { value: "none", label: "Board.Opponent.NoAssistance" },
+  { value: "goodMoves", label: "Board.Opponent.GoodMoves" },
+  { value: "handBrain", label: "Board.Opponent.BrainHand" },
+] as const;
+
+function PlayerAssistanceControl({
+  slot,
+  playerNumber,
+  value,
+  onChange,
 }: {
-  defaultEngine: LocalEngine | null;
-  disabled: boolean;
+  slot: PlayerSlot;
+  playerNumber: 1 | 2;
+  value: PlayerAssistance;
+  onChange: (slot: PlayerSlot, value: PlayerAssistance) => void;
 }) {
   const { t } = useTranslation();
-  const [settings, setSettings] = useAtom(gameAssistantSettingsAtom);
-  const allEngines = useAtomValue(enginesAtom);
-  const selectedEngine =
-    allEngines?.find(
-      (engine): engine is LocalEngine =>
-        engine.type === "local" && engine.id === (settings.engineId ?? defaultEngine?.id),
-    ) ?? null;
 
   return (
-    <Stack gap="sm">
-      <Divider variant="dashed" label={t("Board.Opponent.Assistance")} />
+    <Stack gap="xs">
+      <Text size="sm" fw="bold">
+        {t("Board.Opponent.AssistanceForPlayer", {
+          player: t("Board.Opponent.PlayerNumber", { number: playerNumber }),
+        })}
+      </Text>
       <SegmentedControl
-        value={settings.mode}
-        disabled={disabled}
+        value={value.mode}
         onChange={(mode) => {
           if (mode === "none" || mode === "goodMoves" || mode === "handBrain") {
-            setSettings((prev) => ({ ...prev, mode }));
+            onChange(slot, { ...value, mode });
           }
         }}
-        data={[
-          { value: "none", label: t("Board.Opponent.NoAssistance") },
-          { value: "goodMoves", label: t("Board.Opponent.GoodMoves") },
-          { value: "handBrain", label: t("Board.Opponent.BrainHand") },
-        ]}
+        data={modeOptions.map(({ value: mode, label }) => ({ value: mode, label: t(label) }))}
       />
-      {settings.mode !== "none" && (
-        <Stack>
+      {value.mode !== "none" && (
+        <>
           <Text size="sm" c="dimmed">
-            {settings.mode === "goodMoves"
+            {value.mode === "goodMoves"
               ? t("Board.Opponent.GoodMovesHint")
               : t("Board.Opponent.BrainHandHint")}
           </Text>
-          <EnginesSelect
-            engine={selectedEngine}
-            disabled={disabled}
-            setEngine={(engine) =>
-              setSettings((prev) => ({ ...prev, engineId: engine?.id ?? null }))
-            }
-          />
           <SegmentedControl
-            value={settings.trigger}
-            disabled={disabled}
+            value={value.trigger}
             onChange={(trigger) =>
-              setSettings((prev) => ({
-                ...prev,
+              onChange(slot, {
+                ...value,
                 trigger: trigger === "onDemand" ? "onDemand" : "automatic",
-              }))
+              })
             }
             data={[
               { value: "automatic", label: t("Board.Opponent.AssistanceAutomatic") },
               { value: "onDemand", label: t("Board.Opponent.AssistanceOnDemand") },
             ]}
           />
-          {settings.mode === "goodMoves" && (
-            <NumberInput
-              label={t("Board.Opponent.GoodMovesThreshold")}
-              min={0}
-              max={50}
-              step={1}
-              value={settings.threshold}
-              disabled={disabled}
-              onChange={(value) => {
-                if (typeof value === "number" && Number.isFinite(value)) {
-                  setSettings((prev) => ({
-                    ...prev,
-                    threshold: Math.max(0, Math.min(50, value)),
-                  }));
-                }
-              }}
-            />
-          )}
+        </>
+      )}
+    </Stack>
+  );
+}
+
+export function GoodMovesSettings({
+  defaultEngine,
+  player1IsHuman,
+  player2IsHuman,
+}: {
+  defaultEngine: LocalEngine | null;
+  player1IsHuman: boolean;
+  player2IsHuman: boolean;
+}) {
+  const { t } = useTranslation();
+  const [settings, setSettings] = useAtom(gameAssistantSettingsAtom);
+  const allEngines = useAtomValue(enginesAtom);
+  const players = resolvePlayerAssistance(settings, player1IsHuman, player2IsHuman);
+  const hasAssistance = hasPlayerAssistance(players);
+  const selectedEngine =
+    allEngines?.find(
+      (engine): engine is LocalEngine =>
+        engine.type === "local" && engine.id === (settings.engineId ?? defaultEngine?.id),
+    ) ?? null;
+
+  function updatePlayer(slot: PlayerSlot, value: PlayerAssistance) {
+    setSettings((previous) =>
+      updatePlayerAssistance(previous, slot, value, player1IsHuman, player2IsHuman),
+    );
+  }
+
+  return (
+    <Stack gap="sm">
+      <Divider variant="dashed" label={t("Board.Opponent.Assistance")} />
+      {player1IsHuman && (
+        <PlayerAssistanceControl
+          slot="player1"
+          playerNumber={1}
+          value={players.player1}
+          onChange={updatePlayer}
+        />
+      )}
+      {player2IsHuman && (
+        <PlayerAssistanceControl
+          slot="player2"
+          playerNumber={2}
+          value={players.player2}
+          onChange={updatePlayer}
+        />
+      )}
+      {hasAssistance && (
+        <Stack>
+          <EnginesSelect
+            engine={selectedEngine}
+            setEngine={(engine) =>
+              setSettings((previous) => ({
+                ...previous,
+                engineId: engine?.id ?? null,
+              }))
+            }
+          />
+          <NumberInput
+            label={t("Board.Opponent.GoodMovesThreshold")}
+            min={0}
+            max={50}
+            step={1}
+            value={settings.threshold}
+            onChange={(value) => {
+              if (typeof value === "number" && Number.isFinite(value)) {
+                setSettings((previous) => ({
+                  ...previous,
+                  threshold: Math.max(0, Math.min(50, value)),
+                }));
+              }
+            }}
+          />
           <NumberInput
             label={t("Board.Opponent.GoodMovesDepth")}
             description={t("Board.Opponent.GoodMovesDepthHint")}
@@ -116,11 +169,10 @@ export function GoodMovesSettings({
             max={24}
             step={1}
             value={settings.depth}
-            disabled={disabled}
             onChange={(value) => {
               if (typeof value === "number" && Number.isFinite(value)) {
-                setSettings((prev) => ({
-                  ...prev,
+                setSettings((previous) => ({
+                  ...previous,
                   depth: Math.max(12, Math.min(24, Math.trunc(value))),
                 }));
               }

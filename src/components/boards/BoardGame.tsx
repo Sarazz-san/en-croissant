@@ -79,6 +79,13 @@ import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSetting
 import { GoodMovesAssistant } from "./GoodMovesAssistant";
 import type { BrainHandPiece } from "@/utils/brainHand";
 import { gameOpeningStartSelectionAtom, OpeningStartSelector } from "./OpeningStartSelector";
+import {
+  hasPlayerAssistance,
+  mapPlayerAssistanceToColors,
+  NO_PLAYER_ASSISTANCE,
+  resolvePlayerAssistance,
+  type PlayerAssistanceByColor,
+} from "@/utils/playerAssistance";
 
 function gameResultToOutcome(result: GameResult): Outcome {
   if (result.type === "whiteWins") return "1-0";
@@ -139,6 +146,7 @@ function BoardGame() {
     return {
       white: isPlayer1White ? player1Settings : player2Settings,
       black: isPlayer1White ? player2Settings : player1Settings,
+      player1IsWhite: isPlayer1White,
     };
   }
 
@@ -164,6 +172,10 @@ function BoardGame() {
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
   const [goodMoveSuggestions, setGoodMoveSuggestionsState] = useState<string[]>([]);
   const [brainHandPiece, setBrainHandPiece] = useState<BrainHandPiece | null>(null);
+  const [gamePlayerAssistances, setGamePlayerAssistances] = useState<PlayerAssistanceByColor>({
+    white: { ...NO_PLAYER_ASSISTANCE },
+    black: { ...NO_PLAYER_ASSISTANCE },
+  });
 
   const [logsOpened, toggleLogsOpened] = useToggle();
   const [logsColor, setLogsColor] = useState<"white" | "black">("white");
@@ -325,10 +337,23 @@ function BoardGame() {
   async function startGame() {
     if (openingSelection && !selectedOpening) return;
     const playerSettings = getPlayers();
-    setPlayers(playerSettings);
+    const playerAssistances = resolvePlayerAssistance(
+      assistantSettings,
+      player1Settings.type === "human",
+      player2Settings.type === "human",
+    );
+    const assistancesByColor = mapPlayerAssistanceToColors(
+      playerAssistances,
+      playerSettings.player1IsWhite,
+    );
+    setGamePlayerAssistances(assistancesByColor);
+    setPlayers({
+      white: playerSettings.white,
+      black: playerSettings.black,
+    });
     setGoodMoveSuggestionsState([]);
 
-    if (assistantSettings.mode !== "none") {
+    if (hasPlayerAssistance(playerAssistances)) {
       const currentAssistantEngine = engines?.find(
         (engine): engine is LocalEngine =>
           engine.type === "local" && engine.id === assistantSettings.engineId,
@@ -806,12 +831,14 @@ function BoardGame() {
                             loading={isOpeningCatalogLoading}
                             error={openingCatalogError}
                           />
-                          <GoodMovesSettings
-                            defaultEngine={defaultAssistantEngine}
-                            disabled={
-                              player1Settings.type === "engine" && player2Settings.type === "engine"
-                            }
-                          />
+                          {(player1Settings.type === "human" ||
+                            player2Settings.type === "human") && (
+                            <GoodMovesSettings
+                              defaultEngine={defaultAssistantEngine}
+                              player1IsHuman={player1Settings.type === "human"}
+                              player2IsHuman={player2Settings.type === "human"}
+                            />
+                          )}
                         </Stack>
                       </Paper>
                     </Stack>
@@ -852,6 +879,7 @@ function BoardGame() {
                         position={pos}
                         engine={assistantEngine ?? defaultAssistantEngine}
                         players={players}
+                        assistancesByColor={gamePlayerAssistances}
                         brainHandPiece={brainHandPiece}
                         onSuggestions={setGoodMoveSuggestions}
                         onBrainHandPiece={setBrainHandPiece}
