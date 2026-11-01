@@ -3,6 +3,17 @@ import type { BestMoves } from "@/bindings";
 
 export type BrainHandPiece = "pawn" | "knight" | "bishop" | "rook" | "queen" | "king";
 
+export function getBrainHandPieceGlyph(piece: BrainHandPiece): string {
+    return {
+        pawn: "\u265F\uFE0E",
+        knight: "\u265E",
+        bishop: "\u265D",
+        rook: "\u265C",
+        queen: "\u265B",
+        king: "\u265A",
+    }[piece];
+}
+
 export function getBestMovePieceType(
     lines: Pick<BestMoves, "uciMoves">[],
     position: Chess,

@@ -86,7 +86,6 @@
     "Board.Opponent.AssistanceAutomatic": "",
     "Board.Opponent.AssistanceOnDemand": "",
     "Board.Opponent.BrainHand": "",
-    "Board.Opponent.BrainHandAnnouncement": "",
     "Board.Opponent.BrainHandHint": "",
     "Board.Opponent.EnableOpeningBook": "Açılış kitabını etkinleştir",
     "Board.Opponent.EngineSettings": "Motor Ayarları",

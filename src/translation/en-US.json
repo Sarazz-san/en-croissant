@@ -86,7 +86,6 @@
     "Board.Opponent.AssistanceAutomatic": "Automatic",
     "Board.Opponent.AssistanceOnDemand": "On demand",
     "Board.Opponent.BrainHand": "Brain and hand",
-    "Board.Opponent.BrainHandAnnouncement": "Suggested piece: {{piece}}",
     "Board.Opponent.BrainHandHint": "The engine suggests only the piece type for its best move.",
     "Board.Opponent.EnableOpeningBook": "Enable opening book",
     "Board.Opponent.EngineSettings": "Engine Settings",

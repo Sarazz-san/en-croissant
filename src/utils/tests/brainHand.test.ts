@@ -1,7 +1,7 @@
 import { Chess } from "chessops/chess";
 import { parseFen } from "chessops/fen";
 import { expect, test } from "vitest";
-import { getBestMovePieceType, type BrainHandPiece } from "../brainHand";
+import { getBestMovePieceType, getBrainHandPieceGlyph, type BrainHandPiece } from "../brainHand";
 
 function position(fen: string) {
     return Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
@@ -51,4 +51,15 @@ test("returns no piece in a terminal position", () => {
     expect(
         getBestMovePieceType([{ uciMoves: ["e2e4"] }], position("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")),
     ).toBeNull();
+});
+
+test.each([
+    ["pawn", "\u265F\uFE0E"],
+    ["knight", "\u265E"],
+    ["bishop", "\u265D"],
+    ["rook", "\u265C"],
+    ["queen", "\u265B"],
+    ["king", "\u265A"],
+] as const)("uses the filled %s glyph", (piece, glyph) => {
+    expect(getBrainHandPieceGlyph(piece)).toBe(glyph);
 });

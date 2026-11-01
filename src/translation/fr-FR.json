@@ -86,7 +86,6 @@
     "Board.Opponent.AssistanceAutomatic": "Automatique",
     "Board.Opponent.AssistanceOnDemand": "Sur demande",
     "Board.Opponent.BrainHand": "Main/cerveau",
-    "Board.Opponent.BrainHandAnnouncement": "Pièce suggérée : {{piece}}",
     "Board.Opponent.BrainHandHint": "Le moteur indique uniquement le type de pièce de son meilleur coup.",
     "Board.Opponent.EnableOpeningBook": "Activer le livre d'ouvertures",
     "Board.Opponent.EngineSettings": "Réglages du moteur",

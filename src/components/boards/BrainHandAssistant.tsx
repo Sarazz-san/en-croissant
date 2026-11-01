@@ -1,6 +1,6 @@
 import { Button, Group, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import type { BrainHandPiece } from "@/utils/brainHand";
+import { getBrainHandPieceGlyph, type BrainHandPiece } from "@/utils/brainHand";
 import type { GoodMovesTrigger } from "./GoodMovesSettings";
 
 export function BrainHandAssistant({
@@ -29,9 +29,22 @@ export function BrainHandAssistant({
     : null;
 
   return (
-    <Group gap="sm">
-      {pieceName && (
-        <Text role="status">{t("Board.Opponent.BrainHandAnnouncement", { piece: pieceName })}</Text>
+    <Group gap="sm" wrap="nowrap" style={{ minWidth: 0, maxWidth: "100%" }}>
+      {piece && pieceName && (
+        <Text
+          component="div"
+          role="status"
+          style={{
+            flex: "0 1 auto",
+            minWidth: 0,
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          <span aria-hidden="true">{getBrainHandPieceGlyph(piece)}</span>{" "}
+          <span style={{ textTransform: "capitalize" }}>{pieceName}</span>
+        </Text>
       )}
       {trigger === "onDemand" && (
         <Button variant="light" loading={loading} disabled={disabled} onClick={onRequest}>

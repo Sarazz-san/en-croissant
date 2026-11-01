@@ -86,7 +86,6 @@
     "Board.Opponent.AssistanceAutomatic": "",
     "Board.Opponent.AssistanceOnDemand": "",
     "Board.Opponent.BrainHand": "",
-    "Board.Opponent.BrainHandAnnouncement": "",
     "Board.Opponent.BrainHandHint": "",
     "Board.Opponent.EnableOpeningBook": "启用开局库",
     "Board.Opponent.EngineSettings": "引擎设置",
