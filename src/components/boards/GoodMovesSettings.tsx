@@ -9,6 +9,7 @@ import {
   DEFAULT_GAME_ASSISTANT_SETTINGS,
   hasPlayerAssistance,
   normalizeGameAssistantSettings,
+  type AssistancePlayerLabel,
   resolvePlayerAssistance,
   updatePlayerAssistance,
   type GameAssistantSettingsValue,
@@ -30,30 +31,34 @@ export const gameAssistantSettingsAtom = atomWithStorage<GameAssistantSettingsVa
   createZodStorage(gameAssistantSettingsSchema, localStorage),
 );
 
-const modeOptions = [
-  { value: "none", label: "Board.Opponent.NoAssistance" },
-  { value: "goodMoves", label: "Board.Opponent.GoodMoves" },
-  { value: "handBrain", label: "Board.Opponent.BrainHand" },
-] as const;
+const modeOptions = [{ value: "none" }, { value: "goodMoves" }, { value: "handBrain" }] as const;
 
 function PlayerAssistanceControl({
   slot,
-  playerNumber,
+  playerLabel,
   value,
   onChange,
 }: {
   slot: PlayerSlot;
-  playerNumber: 1 | 2;
+  playerLabel: AssistancePlayerLabel;
   value: PlayerAssistance;
   onChange: (slot: PlayerSlot, value: PlayerAssistance) => void;
 }) {
   const { t } = useTranslation();
+  const playerName =
+    playerLabel.type === "name"
+      ? playerLabel.name
+      : playerLabel.type === "color"
+        ? playerLabel.color === "white"
+          ? t("Board.Opponent.White")
+          : t("Board.Opponent.Black")
+        : t("Board.Opponent.PlayerNumber", { number: playerLabel.number });
 
   return (
     <Stack gap="xs">
       <Text size="sm" fw="bold">
         {t("Board.Opponent.AssistanceForPlayer", {
-          player: t("Board.Opponent.PlayerNumber", { number: playerNumber }),
+          player: playerName,
         })}
       </Text>
       <SegmentedControl
@@ -63,7 +68,15 @@ function PlayerAssistanceControl({
             onChange(slot, { ...value, mode });
           }
         }}
-        data={modeOptions.map(({ value: mode, label }) => ({ value: mode, label: t(label) }))}
+        data={modeOptions.map(({ value: mode }) => ({
+          value: mode,
+          label:
+            mode === "none"
+              ? t("Board.Opponent.NoAssistance")
+              : mode === "goodMoves"
+                ? t("Board.Opponent.GoodMoves")
+                : t("Board.Opponent.BrainHand"),
+        }))}
       />
       {value.mode !== "none" && (
         <>
@@ -95,10 +108,14 @@ export function GoodMovesSettings({
   defaultEngine,
   player1IsHuman,
   player2IsHuman,
+  player1Label,
+  player2Label,
 }: {
   defaultEngine: LocalEngine | null;
   player1IsHuman: boolean;
   player2IsHuman: boolean;
+  player1Label: AssistancePlayerLabel;
+  player2Label: AssistancePlayerLabel;
 }) {
   const { t } = useTranslation();
   const [settings, setSettings] = useAtom(gameAssistantSettingsAtom);
@@ -123,7 +140,7 @@ export function GoodMovesSettings({
       {player1IsHuman && (
         <PlayerAssistanceControl
           slot="player1"
-          playerNumber={1}
+          playerLabel={player1Label}
           value={players.player1}
           onChange={updatePlayer}
         />
@@ -131,7 +148,7 @@ export function GoodMovesSettings({
       {player2IsHuman && (
         <PlayerAssistanceControl
           slot="player2"
-          playerNumber={2}
+          playerLabel={player2Label}
           value={players.player2}
           onChange={updatePlayer}
         />

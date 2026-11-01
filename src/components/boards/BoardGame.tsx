@@ -83,6 +83,7 @@ import {
   hasPlayerAssistance,
   mapPlayerAssistanceToColors,
   NO_PLAYER_ASSISTANCE,
+  resolveAssistancePlayerLabel,
   resolvePlayerAssistance,
   type PlayerAssistanceByColor,
 } from "@/utils/playerAssistance";
@@ -135,6 +136,14 @@ function BoardGame() {
     [openingCatalog],
   );
   const selectedOpening = resolveOpeningSelection(openingFamilies, openingSelection);
+  const player1Name =
+    player1Settings.type === "human" ? player1Settings.name : player1Settings.engine?.name;
+  const player2Name =
+    player2Settings.type === "human" ? player2Settings.name : player2Settings.engine?.name;
+  const player1Color = inputColor === "random" ? null : inputColor === "white" ? "white" : "black";
+  const player2Color = player1Color === null ? null : player1Color === "white" ? "black" : "white";
+  const player1AssistanceLabel = resolveAssistancePlayerLabel(player1Name, player1Color, 1);
+  const player2AssistanceLabel = resolveAssistancePlayerLabel(player2Name, player2Color, 2);
 
   function getPlayers() {
     let isPlayer1White = inputColor === "white";
@@ -837,6 +846,8 @@ function BoardGame() {
                               defaultEngine={defaultAssistantEngine}
                               player1IsHuman={player1Settings.type === "human"}
                               player2IsHuman={player2Settings.type === "human"}
+                              player1Label={player1AssistanceLabel}
+                              player2Label={player2AssistanceLabel}
                             />
                           )}
                         </Stack>
@@ -876,8 +887,8 @@ function BoardGame() {
                         tab={activeTab}
                         gameId={gameId}
                         gameState={gameState}
-                        position={pos}
                         gameMoveCount={getTreeMoves().length}
+                        position={pos}
                         engine={assistantEngine ?? defaultAssistantEngine}
                         players={players}
                         assistancesByColor={gamePlayerAssistances}

@@ -5,6 +5,7 @@ import {
     hasPlayerAssistance,
     mapPlayerAssistanceToColors,
     normalizeGameAssistantSettings,
+    resolveAssistancePlayerLabel,
     resolvePlayerAssistance,
     updatePlayerAssistance,
     type GameAssistantMode,
@@ -206,4 +207,24 @@ test("returns no assistance for a missing turn color", () => {
             null,
         ),
     ).toEqual(assistance("none", "automatic"));
+});
+
+test.each([
+    ["white", null, "white", 1, { type: "color", color: "white" }],
+    ["black", null, "black", 2, { type: "color", color: "black" }],
+    ["random", null, null, 2, { type: "neutral", number: 2 }],
+    ["random", "  Ada  ", null, 1, { type: "name", name: "Ada" }],
+    ["black", "  Ada  ", "white", 2, { type: "name", name: "Ada" }],
+] as const)(
+    "resolves the setup label for %s color and name %s",
+    (_color, name, actualColor, number, expected) => {
+        expect(resolveAssistancePlayerLabel(name, actualColor, number)).toEqual(expected);
+    },
+);
+
+test("uses a color label instead of the default generic player name", () => {
+    expect(resolveAssistancePlayerLabel("Player", "white", 1)).toEqual({
+        type: "color",
+        color: "white",
+    });
 });

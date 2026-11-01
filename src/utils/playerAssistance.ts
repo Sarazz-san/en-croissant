@@ -12,6 +12,10 @@ export type PlayerAssistance = {
 
 export type PlayerAssistanceBySlot = Record<PlayerSlot, PlayerAssistance>;
 export type PlayerAssistanceByColor = Record<PlayerColor, PlayerAssistance>;
+export type AssistancePlayerLabel =
+    | { type: "color"; color: PlayerColor }
+    | { type: "name"; name: string }
+    | { type: "neutral"; number: 1 | 2 };
 
 export type GameAssistantSettingsValue = {
     players: PlayerAssistanceBySlot;
@@ -156,4 +160,16 @@ export function assistanceForTurn(
 
 export function hasPlayerAssistance(players: PlayerAssistanceBySlot): boolean {
     return players.player1.mode !== "none" || players.player2.mode !== "none";
+}
+
+export function resolveAssistancePlayerLabel(
+    name: string | null | undefined,
+    color: PlayerColor | null,
+    number: 1 | 2,
+): AssistancePlayerLabel {
+    const trimmedName = name?.trim();
+    if (trimmedName && trimmedName.toLowerCase() !== "player") {
+        return { type: "name", name: trimmedName };
+    }
+    return color ? { type: "color", color } : { type: "neutral", number };
 }
