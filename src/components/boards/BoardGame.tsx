@@ -25,6 +25,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Piece } from "chessops";
 import { makeUci, parseUci } from "chessops";
+import { makeFen } from "chessops/fen";
 import { useAtom, useAtomValue } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -77,14 +78,17 @@ import EditingCard from "./EditingCard";
 import { OpponentForm, type OpponentSettings } from "./OpponentForm";
 import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSettings";
 import { GoodMovesAssistant } from "./GoodMovesAssistant";
-import type { BrainHandPiece } from "@/utils/brainHand";
 import { gameOpeningStartSelectionAtom, OpeningStartSelector } from "./OpeningStartSelector";
 import {
+  assistanceForTurn,
   hasPlayerAssistance,
+  makeAssistancePositionKey,
   mapPlayerAssistanceToColors,
   NO_PLAYER_ASSISTANCE,
   resolveAssistancePlayerLabel,
   resolvePlayerAssistance,
+  resolveVisibleAssistance,
+  type AssistanceDisplayResult,
   type PlayerAssistanceByColor,
 } from "@/utils/playerAssistance";
 
@@ -179,8 +183,7 @@ function BoardGame() {
   const [whiteTime, setWhiteTime] = useState<number | null>(null);
   const [blackTime, setBlackTime] = useState<number | null>(null);
   const [gameId, setGameId] = useAtom(currentGameIdAtom);
-  const [goodMoveSuggestions, setGoodMoveSuggestionsState] = useState<string[]>([]);
-  const [brainHandPiece, setBrainHandPiece] = useState<BrainHandPiece | null>(null);
+  const [assistanceResult, setAssistanceResult] = useState<AssistanceDisplayResult | null>(null);
   const [gamePlayerAssistances, setGamePlayerAssistances] = useState<PlayerAssistanceByColor>({
     white: { ...NO_PLAYER_ASSISTANCE },
     black: { ...NO_PLAYER_ASSISTANCE },
@@ -210,10 +213,6 @@ function BoardGame() {
     (player2Settings.type === "engine" ? player2Settings.engine : null) ??
     engines?.find((engine): engine is LocalEngine => engine.type === "local") ??
     null;
-
-  const setGoodMoveSuggestions = useCallback((moves: string[]) => {
-    setGoodMoveSuggestionsState(moves);
-  }, []);
 
   const fetchEngineLogs = useCallback(async () => {
     if (!gameId || !hasEngine) return;
@@ -300,6 +299,19 @@ function BoardGame() {
     }
     return positionFromFen(node.fen);
   }, [root]);
+  const gameMoveCount = getTreeMoves().length;
+  const assistancePositionKey = makeAssistancePositionKey(
+    gameId,
+    pos ? makeFen(pos.toSetup()) : "",
+    gameMoveCount,
+  );
+  const assistanceForCurrentTurn = assistanceForTurn(gamePlayerAssistances, pos?.turn ?? null);
+  const visibleAssistance = resolveVisibleAssistance(
+    assistanceResult,
+    assistancePositionKey,
+    assistanceForCurrentTurn.mode,
+    gameState === "playing" && pos !== null && players[pos.turn].type === "human",
+  );
 
   useEffect(() => {
     if (gameState !== "playing" || !isHumanVsHuman || !autoFlipBoard || !pos) return;
@@ -360,7 +372,7 @@ function BoardGame() {
       white: playerSettings.white,
       black: playerSettings.black,
     });
-    setGoodMoveSuggestionsState([]);
+    setAssistanceResult(null);
 
     if (hasPlayerAssistance(playerAssistances)) {
       const currentAssistantEngine = engines?.find(
@@ -713,7 +725,7 @@ function BoardGame() {
           selectedPiece={selectedPiece}
           cgRef={cgRef}
           enablePremoves={isPlayerVsEngine && gameState === "playing"}
-          goodMoveSuggestions={goodMoveSuggestions}
+          goodMoveSuggestions={visibleAssistance.goodMoves}
         />
       </Portal>
       <Portal target="#topRight" style={{ height: "100%", overflow: "hidden" }}>
@@ -887,14 +899,13 @@ function BoardGame() {
                         tab={activeTab}
                         gameId={gameId}
                         gameState={gameState}
-                        gameMoveCount={getTreeMoves().length}
+                        gameMoveCount={gameMoveCount}
                         position={pos}
                         engine={assistantEngine ?? defaultAssistantEngine}
                         players={players}
                         assistancesByColor={gamePlayerAssistances}
-                        brainHandPiece={brainHandPiece}
-                        onSuggestions={setGoodMoveSuggestions}
-                        onBrainHandPiece={setBrainHandPiece}
+                        brainHandPiece={visibleAssistance.brainHandPiece}
+                        onResult={setAssistanceResult}
                       />
                     )}
                     {gameState === "gameOver" && (

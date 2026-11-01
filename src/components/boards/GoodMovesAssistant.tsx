@@ -8,7 +8,12 @@ import { commands, events } from "@/bindings";
 import { getBestMovePieceType, type BrainHandPiece } from "@/utils/brainHand";
 import { getBestMoves, type LocalEngine } from "@/utils/engines";
 import { filterGoodMoves } from "@/utils/goodMoves";
-import { assistanceForTurn, type PlayerAssistanceByColor } from "@/utils/playerAssistance";
+import {
+  assistanceForTurn,
+  makeAssistancePositionKey,
+  type AssistanceDisplayResult,
+  type PlayerAssistanceByColor,
+} from "@/utils/playerAssistance";
 import { unwrap } from "@/utils/unwrap";
 import { BrainHandAssistant } from "./BrainHandAssistant";
 import type { OpponentSettings } from "./OpponentForm";
@@ -32,8 +37,7 @@ export function GoodMovesAssistant({
   players,
   assistancesByColor,
   brainHandPiece,
-  onSuggestions,
-  onBrainHandPiece,
+  onResult,
 }: {
   tab: string;
   gameId: string | null;
@@ -44,8 +48,7 @@ export function GoodMovesAssistant({
   players: { white: OpponentSettings; black: OpponentSettings };
   assistancesByColor: PlayerAssistanceByColor;
   brainHandPiece: BrainHandPiece | null;
-  onSuggestions: (moves: string[]) => void;
-  onBrainHandPiece: (piece: BrainHandPiece | null) => void;
+  onResult: (result: AssistanceDisplayResult | null) => void;
 }) {
   const { t } = useTranslation();
   const settings = useAtomValue(gameAssistantSettingsAtom);
@@ -75,7 +78,7 @@ export function GoodMovesAssistant({
             )
           );
         }, 0);
-  const positionKey = `${gameId ?? ""}:${positionFen}`;
+  const positionKey = makeAssistancePositionKey(gameId, positionFen, gameMoveCount);
   const canAssist =
     gameState === "playing" &&
     activeAssistance.mode !== "none" &&
@@ -97,12 +100,11 @@ export function GoodMovesAssistant({
     tokenRef.current += 1;
     requestedPositionRef.current = null;
     setLoading(false);
-    onSuggestions([]);
-    onBrainHandPiece(null);
+    onResult(null);
     const active = activeProcessRef.current;
     activeProcessRef.current = null;
     if (active) void killProcess(active);
-  }, [killProcess, onBrainHandPiece, onSuggestions]);
+  }, [killProcess, onResult]);
 
   const request = useCallback(() => {
     requestedPositionRef.current = positionKey;
@@ -126,8 +128,7 @@ export function GoodMovesAssistant({
     const multipv = activeAssistance.mode === "goodMoves" ? Math.min(4, legalMoveCount) : 1;
     const fen = positionFen;
     activeProcessRef.current = process;
-    onSuggestions([]);
-    onBrainHandPiece(null);
+    onResult(null);
 
     let unlisten: (() => void) | null = null;
     let cancelled = false;
@@ -147,13 +148,22 @@ export function GoodMovesAssistant({
           }
 
           if (activeAssistance.mode === "goodMoves") {
-            onSuggestions(
-              filterGoodMoves(payload.bestLines, legalMoveCount, position.turn, settings.threshold),
-            );
-            onBrainHandPiece(null);
+            onResult({
+              positionKey,
+              goodMoves: filterGoodMoves(
+                payload.bestLines,
+                legalMoveCount,
+                position.turn,
+                settings.threshold,
+              ),
+              brainHandPiece: null,
+            });
           } else {
-            onSuggestions([]);
-            onBrainHandPiece(getBestMovePieceType(payload.bestLines, position));
+            onResult({
+              positionKey,
+              goodMoves: [],
+              brainHandPiece: getBestMovePieceType(payload.bestLines, position),
+            });
           }
           if (payload.progress >= 100) {
             setLoading(false);
@@ -183,8 +193,7 @@ export function GoodMovesAssistant({
           setLoading(false);
           tokenRef.current += 1;
           unlisten?.();
-          onSuggestions([]);
-          onBrainHandPiece(null);
+          onResult(null);
           activeProcessRef.current = null;
           void killProcess(process);
         }
@@ -197,8 +206,7 @@ export function GoodMovesAssistant({
       cancelled = true;
       tokenRef.current += 1;
       setLoading(false);
-      onSuggestions([]);
-      onBrainHandPiece(null);
+      onResult(null);
       if (unlisten) unlisten();
       const active = activeProcessRef.current;
       if (active?.token === token) {
@@ -213,8 +221,7 @@ export function GoodMovesAssistant({
     isHumanTurn,
     killProcess,
     legalMoveCount,
-    onSuggestions,
-    onBrainHandPiece,
+    onResult,
     position,
     positionFen,
     positionKey,

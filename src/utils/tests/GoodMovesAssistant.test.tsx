@@ -215,10 +215,10 @@ async function renderAssistant(
           players,
           assistancesByColor,
           brainHandPiece: null,
-          onSuggestions: (moves: string[]) => {
-            shownSuggestions = moves;
+          onResult: (result) => {
+            shownSuggestions = result?.goodMoves ?? [];
+            onBrainHandPiece(result?.brainHandPiece ?? null);
           },
-          onBrainHandPiece,
         }),
       ),
     );

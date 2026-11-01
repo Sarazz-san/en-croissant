@@ -1,4 +1,5 @@
 import { DEFAULT_GOOD_MOVE_DEPTH, DEFAULT_GOOD_MOVE_THRESHOLD } from "./goodMoves";
+import type { BrainHandPiece } from "./brainHand";
 
 export type GameAssistantMode = "none" | "goodMoves" | "handBrain";
 export type GoodMovesTrigger = "automatic" | "onDemand";
@@ -16,6 +17,12 @@ export type AssistancePlayerLabel =
     | { type: "color"; color: PlayerColor }
     | { type: "name"; name: string }
     | { type: "neutral"; number: 1 | 2 };
+export type AssistanceDisplayResult = {
+    positionKey: string;
+    goodMoves: string[];
+    brainHandPiece: BrainHandPiece | null;
+};
+export type VisibleAssistance = Pick<AssistanceDisplayResult, "goodMoves" | "brainHandPiece">;
 
 export type GameAssistantSettingsValue = {
     players: PlayerAssistanceBySlot;
@@ -156,6 +163,30 @@ export function assistanceForTurn(
     turn: PlayerColor | null,
 ): PlayerAssistance {
     return turn ? players[turn] : NO_PLAYER_ASSISTANCE;
+}
+
+export function makeAssistancePositionKey(
+    gameId: string | null,
+    fen: string,
+    moveCount: number,
+): string {
+    return `${gameId ?? ""}:${fen}:${moveCount}`;
+}
+
+export function resolveVisibleAssistance(
+    result: AssistanceDisplayResult | null,
+    positionKey: string,
+    mode: GameAssistantMode,
+    isActiveHumanTurn: boolean,
+): VisibleAssistance {
+    if (!result || result.positionKey !== positionKey || !isActiveHumanTurn || mode === "none") {
+        return { goodMoves: [], brainHandPiece: null };
+    }
+
+    return {
+        goodMoves: mode === "goodMoves" ? result.goodMoves : [],
+        brainHandPiece: mode === "handBrain" ? result.brainHandPiece : null,
+    };
 }
 
 export function hasPlayerAssistance(players: PlayerAssistanceBySlot): boolean {
