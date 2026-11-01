@@ -877,6 +877,7 @@ function BoardGame() {
                         gameId={gameId}
                         gameState={gameState}
                         position={pos}
+                        gameMoveCount={getTreeMoves().length}
                         engine={assistantEngine ?? defaultAssistantEngine}
                         players={players}
                         assistancesByColor={gamePlayerAssistances}

@@ -2,7 +2,7 @@ import { Button } from "@mantine/core";
 import { makeSquare, squareRank, type Chess, parseUci } from "chessops";
 import { makeFen } from "chessops/fen";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, events } from "@/bindings";
 import { getBestMovePieceType, type BrainHandPiece } from "@/utils/brainHand";
@@ -26,6 +26,7 @@ export function GoodMovesAssistant({
   tab,
   gameId,
   gameState,
+  gameMoveCount,
   position,
   engine,
   players,
@@ -37,6 +38,7 @@ export function GoodMovesAssistant({
   tab: string;
   gameId: string | null;
   gameState: "settingUp" | "playing" | "gameOver";
+  gameMoveCount: number;
   position: Chess | null;
   engine: LocalEngine | null;
   players: { white: OpponentSettings; black: OpponentSettings };
@@ -53,6 +55,10 @@ export function GoodMovesAssistant({
   const tokenRef = useRef(0);
   const activeProcessRef = useRef<ActiveProcess | null>(null);
   const requestedPositionRef = useRef<string | null>(null);
+  const gameMoveCountRef = useRef(gameMoveCount);
+  useLayoutEffect(() => {
+    gameMoveCountRef.current = gameMoveCount;
+  }, [gameMoveCount]);
   const positionFen = position ? makeFen(position.toSetup()) : "";
   const legalMoveCount =
     position === null
@@ -230,7 +236,9 @@ export function GoodMovesAssistant({
 
     events.gameMoveEvent
       .listen(({ payload }) => {
-        if (payload.gameId === gameId) invalidate();
+        if (payload.gameId === gameId && payload.moves.length !== gameMoveCountRef.current) {
+          invalidate();
+        }
       })
       .then((unlisten) => {
         if (cancelled) unlisten();
