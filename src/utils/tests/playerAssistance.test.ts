@@ -33,10 +33,21 @@ test("supports every independent assistance-mode combination for two players", (
                             player2: assistance(player2Mode, player2Trigger),
                         },
                     };
-                    const byColor = mapPlayerAssistanceToColors(configured.players, false);
+                    for (const player1IsWhite of [true, false]) {
+                        const byColor = mapPlayerAssistanceToColors(
+                            configured.players,
+                            player1IsWhite,
+                        );
+                        const player1Color = player1IsWhite ? "white" : "black";
+                        const player2Color = player1IsWhite ? "black" : "white";
 
-                    expect(assistanceForTurn(byColor, "black")).toEqual(configured.players.player1);
-                    expect(assistanceForTurn(byColor, "white")).toEqual(configured.players.player2);
+                        expect(assistanceForTurn(byColor, player1Color)).toEqual(
+                            configured.players.player1,
+                        );
+                        expect(assistanceForTurn(byColor, player2Color)).toEqual(
+                            configured.players.player2,
+                        );
+                    }
                     expect(hasPlayerAssistance(configured.players)).toBe(
                         player1Mode !== "none" || player2Mode !== "none",
                     );
@@ -45,6 +56,32 @@ test("supports every independent assistance-mode combination for two players", (
         }
     }
 });
+
+test.each([
+    ["player1", true, false],
+    ["player2", false, true],
+] as const)(
+    "keeps assistance assigned to the human player (%s) in human-versus-engine games",
+    (humanSlot, player1IsHuman, player2IsHuman) => {
+        const settings = normalizeGameAssistantSettings({
+            players: {
+                player1: assistance("goodMoves", "onDemand"),
+                player2: assistance("handBrain", "automatic"),
+            },
+        });
+
+        expect(resolvePlayerAssistance(settings, player1IsHuman, player2IsHuman)).toEqual({
+            player1:
+                humanSlot === "player1"
+                    ? assistance("goodMoves", "onDemand")
+                    : assistance("none", "automatic"),
+            player2:
+                humanSlot === "player2"
+                    ? assistance("handBrain", "automatic")
+                    : assistance("none", "automatic"),
+        });
+    },
+);
 
 test.each([
     ["player1", true, false],
