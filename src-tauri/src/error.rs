@@ -92,6 +92,9 @@ pub enum Error {
 
     #[error("Analysis cancelled")]
     AnalysisCancelled,
+
+    #[error("Maia opponent error: {0}")]
+    Maia(String),
 }
 
 impl From<std::io::Error> for Error {

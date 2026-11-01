@@ -8,6 +8,7 @@ mod db;
 mod engine;
 mod error;
 mod game;
+mod maia;
 mod vision;
 
 mod fs;
@@ -47,7 +48,7 @@ use crate::db::{
 };
 use crate::game::{
     abort_game, get_game_engine_logs, get_game_state, make_game_move, resign_game, start_game,
-    take_back_game_move, ClockUpdateEvent, GameMoveEvent, GameOverEvent,
+    take_back_game_move, ClockUpdateEvent, GameErrorEvent, GameMoveEvent, GameOverEvent,
 };
 
 use crate::fs::set_file_as_executable;
@@ -144,6 +145,7 @@ fn main() {
             get_opening_from_name,
             get_players_game_info,
             get_engine_config,
+            maia::get_maia_weights,
             file_exists,
             get_file_metadata,
             merge_players,
@@ -197,7 +199,8 @@ fn main() {
             ProgressEvent,
             GameMoveEvent,
             ClockUpdateEvent,
-            GameOverEvent
+            GameOverEvent,
+            GameErrorEvent
         ));
 
     #[cfg(debug_assertions)]
@@ -306,6 +309,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let state = app.state::<AppState>();
+                state.game_manager.shutdown_all_sync();
                 for entry in state.engine_processes.iter() {
                     if let Ok(mut process) = entry.value().try_lock() {
                         process.kill_sync();

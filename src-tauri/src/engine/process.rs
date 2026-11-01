@@ -123,23 +123,15 @@ impl BaseEngine {
     where
         T: Display,
     {
-        let cmd = format!("setoption name {} value {}", name, value);
-        self.send(&cmd).await
+        self.send(&option_command(name, value)).await
     }
 
     pub async fn set_position(&mut self, fen: &str, moves: &[String]) -> Result<(), Error> {
-        let normalized_moves = normalize_uci_moves_for_fen(fen, moves)?;
-        let cmd = if moves.is_empty() {
-            format!("position fen {}", fen)
-        } else {
-            format!("position fen {} moves {}", fen, normalized_moves.join(" "))
-        };
-        self.send(&cmd).await
+        self.send(&position_command(fen, moves)?).await
     }
 
     pub async fn go(&mut self, mode: &GoMode) -> Result<(), Error> {
-        let cmd = mode.to_uci_string();
-        self.send(&cmd).await
+        self.send(&mode.to_uci_string()).await
     }
 
     pub async fn stop(&mut self) -> Result<(), Error> {
@@ -166,8 +158,50 @@ impl BaseEngine {
     }
 }
 
+fn option_command<T>(name: &str, value: T) -> String
+where
+    T: Display,
+{
+    format!("setoption name {} value {}", name, value)
+}
+
+fn position_command(fen: &str, moves: &[String]) -> Result<String, Error> {
+    let normalized_moves = normalize_uci_moves_for_fen(fen, moves)?;
+    Ok(if moves.is_empty() {
+        format!("position fen {}", fen)
+    } else {
+        format!("position fen {} moves {}", fen, normalized_moves.join(" "))
+    })
+}
+
 impl Drop for BaseEngine {
     fn drop(&mut self) {
         let _ = self.child.start_kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{option_command, position_command};
+    use crate::engine::{GoMode, PlayersTime};
+
+    #[test]
+    fn ordinary_engine_uci_command_sequence_is_byte_identical() {
+        let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let moves = vec!["e2e4".to_string(), "c7c5".to_string()];
+        let commands = [
+            option_command("Threads", 2),
+            position_command(fen, &moves).unwrap(),
+            GoMode::PlayersTime(PlayersTime::new(60_000, 55_000, 1_000, 2_000)).to_uci_string(),
+        ];
+
+        assert_eq!(
+            commands,
+            [
+                "setoption name Threads value 2",
+                "position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 moves e2e4 c7c5",
+                "go wtime 60000 btime 55000 winc 1000 binc 2000",
+            ]
+        );
     }
 }

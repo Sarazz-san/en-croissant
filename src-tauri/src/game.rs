@@ -28,6 +28,7 @@ use tokio::{
 use crate::{
     engine::{parse_fen_to_position, BaseEngine, EngineLog, EngineOption, GoMode, PlayersTime},
     error::Error,
+    maia::{self, MaiaConfig},
 };
 
 pub type GameId = String;
@@ -44,6 +45,10 @@ pub enum PlayerConfig {
         #[serde(default)]
         options: Vec<EngineOption>,
         go: Option<GoMode>,
+    },
+    Maia {
+        name: String,
+        config: MaiaConfig,
     },
 }
 
@@ -168,6 +173,13 @@ pub struct GameOverEvent {
     pub moves: Vec<GameMove>,
 }
 
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct GameErrorEvent {
+    pub game_id: GameId,
+    pub message: String,
+}
+
 struct ClockState {
     white_time: Option<u64>,
     black_time: Option<u64>,
@@ -187,6 +199,7 @@ struct GameController {
     clock: Option<ClockState>,
     white_engine: Option<Arc<Mutex<BaseEngine>>>,
     black_engine: Option<Arc<Mutex<BaseEngine>>>,
+    maia_engine: Option<Arc<Mutex<BaseEngine>>>,
     shutdown_tx: Option<watch::Sender<bool>>,
     move_notify_tx: Option<tokio::sync::mpsc::Sender<()>>,
     engine_thinking: bool,
@@ -239,6 +252,7 @@ impl GameController {
             clock,
             white_engine: None,
             black_engine: None,
+            maia_engine: None,
             shutdown_tx: None,
             move_notify_tx: None,
             engine_thinking: false,
@@ -265,11 +279,13 @@ impl GameController {
         let white_player = match &self.config.white {
             PlayerConfig::Human { name } => name.clone(),
             PlayerConfig::Engine { name, .. } => name.clone(),
+            PlayerConfig::Maia { name, .. } => name.clone(),
         };
 
         let black_player = match &self.config.black {
             PlayerConfig::Human { name } => name.clone(),
             PlayerConfig::Engine { name, .. } => name.clone(),
+            PlayerConfig::Maia { name, .. } => name.clone(),
         };
 
         GameState {
@@ -301,7 +317,14 @@ impl GameController {
     }
 
     fn is_engine_turn(&self) -> bool {
-        matches!(self.current_turn_player(), PlayerConfig::Engine { .. })
+        matches!(
+            self.current_turn_player(),
+            PlayerConfig::Engine { .. } | PlayerConfig::Maia { .. }
+        )
+    }
+
+    fn is_maia_turn(&self) -> bool {
+        matches!(self.current_turn_player(), PlayerConfig::Maia { .. })
     }
 
     fn apply_move(&mut self, uci_str: &str) -> Result<GameMove, Error> {
@@ -414,6 +437,8 @@ impl GameController {
             let human_color = match (&self.config.white, &self.config.black) {
                 (PlayerConfig::Human { .. }, PlayerConfig::Engine { .. }) => Some(Color::White),
                 (PlayerConfig::Engine { .. }, PlayerConfig::Human { .. }) => Some(Color::Black),
+                (PlayerConfig::Human { .. }, PlayerConfig::Maia { .. }) => Some(Color::White),
+                (PlayerConfig::Maia { .. }, PlayerConfig::Human { .. }) => Some(Color::Black),
                 _ => None,
             };
             let should_pop_two = human_color
@@ -589,6 +614,17 @@ pub struct GameManager {
     games: DashMap<GameId, Arc<RwLock<GameController>>>,
 }
 
+fn validate_maia_players(config: &GameConfig) -> Result<(), Error> {
+    match (&config.white, &config.black) {
+        (PlayerConfig::Maia { .. }, PlayerConfig::Human { .. })
+        | (PlayerConfig::Human { .. }, PlayerConfig::Maia { .. }) => Ok(()),
+        (PlayerConfig::Maia { .. }, _) | (_, PlayerConfig::Maia { .. }) => Err(Error::Maia(
+            "Maia currently supports human-versus-Maia games only.".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl GameManager {
     pub fn new() -> Self {
         Self {
@@ -602,6 +638,8 @@ impl GameManager {
         config: GameConfig,
         app: AppHandle,
     ) -> Result<GameState, Error> {
+        validate_maia_players(&config)?;
+
         if let Some((_, old_game)) = self.games.remove(&game_id) {
             let mut game = old_game.write().await;
             if let Some(tx) = game.shutdown_tx.take() {
@@ -660,6 +698,16 @@ impl GameManager {
                 engine.set_option("UCI_Chess960", "false").await?;
             }
             controller.black_engine = Some(Arc::new(Mutex::new(engine)));
+        }
+
+        let maia_config = match (&config.white, &config.black) {
+            (PlayerConfig::Maia { config, .. }, _) | (_, PlayerConfig::Maia { config, .. }) => {
+                Some(config)
+            }
+            _ => None,
+        };
+        if let Some(config) = maia_config {
+            controller.maia_engine = Some(Arc::new(Mutex::new(maia::start_engine(config).await?)));
         }
 
         controller.reset_clock();
@@ -830,8 +878,35 @@ impl GameManager {
                 let mut proc = engine.lock().await;
                 let _ = proc.quit().await;
             }
+            if let Some(engine) = &controller.maia_engine {
+                let mut proc = engine.lock().await;
+                let _ = proc.quit().await;
+            }
         }
         Ok(())
+    }
+
+    pub fn shutdown_all_sync(&self) {
+        for game in self.games.iter() {
+            let Ok(controller) = game.value().try_read() else {
+                continue;
+            };
+            if let Some(tx) = &controller.shutdown_tx {
+                let _ = tx.send(true);
+            }
+            for engine in [
+                &controller.white_engine,
+                &controller.black_engine,
+                &controller.maia_engine,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Ok(mut process) = engine.try_lock() {
+                    process.kill_sync();
+                }
+            }
+        }
     }
 
     pub async fn get_engine_logs(
@@ -854,6 +929,21 @@ impl GameManager {
 
         if let Some(engine_arc) = engine {
             let engine = engine_arc.lock().await;
+            Ok(engine.get_logs())
+        } else if matches!(
+            if color == "white" {
+                &controller.config.white
+            } else {
+                &controller.config.black
+            },
+            PlayerConfig::Maia { .. }
+        ) {
+            let engine = controller
+                .maia_engine
+                .as_ref()
+                .ok_or(Error::EngineNotInitialized)?
+                .lock()
+                .await;
             Ok(engine.get_logs())
         } else {
             Ok(Vec::new())
@@ -1282,6 +1372,13 @@ async fn game_loop(
                     Some(Ok(Err(e))) => {
                         error!("Engine move error: {:?}", e);
                         let mut ctrl = controller.write().await;
+                        if ctrl.is_maia_turn() {
+                            let _ = GameErrorEvent {
+                                game_id: game_id.clone(),
+                                message: e.to_string(),
+                            }
+                            .emit(&app);
+                        }
                         ctrl.engine_thinking = false;
                         let result = if ctrl.position.turn() == Color::White {
                             GameResult::BlackWins { reason: GameEndReason::Abandonment }
@@ -1294,6 +1391,13 @@ async fn game_loop(
                     }
                     Some(Err(_join_error)) => {
                         let mut ctrl = controller.write().await;
+                        if ctrl.is_maia_turn() {
+                            let _ = GameErrorEvent {
+                                game_id: game_id.clone(),
+                                message: "The Maia process stopped unexpectedly.".into(),
+                            }
+                            .emit(&app);
+                        }
                         ctrl.engine_thinking = false;
                         let result = if ctrl.position.turn() == Color::White {
                             GameResult::BlackWins { reason: GameEndReason::Abandonment }
@@ -1361,6 +1465,10 @@ async fn game_loop(
             let mut proc = engine.lock().await;
             let _ = proc.quit().await;
         }
+        if let Some(engine) = &ctrl.maia_engine {
+            let mut proc = engine.lock().await;
+            let _ = proc.quit().await;
+        }
     }
 
     info!("Game loop ended for {}", game_id);
@@ -1405,6 +1513,11 @@ async fn request_engine_move(
     controller: &Arc<RwLock<GameController>>,
     app: &AppHandle,
 ) -> Result<(), Error> {
+    let maia_turn = controller.read().await.is_maia_turn();
+    if maia_turn {
+        return request_maia_move(game_id, controller, app).await;
+    }
+
     // Try polyglot book move first (only for engine turns with a loaded book)
     {
         let ctrl = controller.read().await;
@@ -1538,6 +1651,70 @@ async fn request_engine_move(
     Ok(())
 }
 
+async fn request_maia_move(
+    game_id: &str,
+    controller: &Arc<RwLock<GameController>>,
+    app: &AppHandle,
+) -> Result<(), Error> {
+    let (engine, config, initial_fen, moves, position, turn) = {
+        let ctrl = controller.read().await;
+        if ctrl.status != GameStatus::Playing {
+            return Ok(());
+        }
+        let turn = ctrl.position.turn();
+        let player = ctrl.current_turn_player();
+        let PlayerConfig::Maia { config, .. } = player else {
+            return Err(Error::NotEngineTurn);
+        };
+        let engine = ctrl
+            .maia_engine
+            .clone()
+            .ok_or(Error::EngineNotInitialized)?;
+        (
+            engine,
+            config.clone(),
+            ctrl.initial_fen.clone(),
+            ctrl.moves.iter().map(|m| m.uci.clone()).collect::<Vec<_>>(),
+            ctrl.position.clone(),
+            turn,
+        )
+    };
+
+    let best_move = {
+        let mut engine = engine.lock().await;
+        maia::choose_engine_move(&mut engine, &initial_fen, &moves, &position, config.variety)
+            .await?
+    };
+
+    let mut ctrl = controller.write().await;
+    ctrl.engine_thinking = false;
+    if ctrl.status != GameStatus::Playing || ctrl.position.turn() != turn {
+        return Ok(());
+    }
+
+    let game_move = ctrl.apply_move(&best_move)?;
+    let (white_time, black_time) = ctrl.get_current_times();
+    GameMoveEvent {
+        game_id: game_id.to_string(),
+        moves: ctrl.moves.clone(),
+        fen: game_move.fen_after,
+        white_time,
+        black_time,
+    }
+    .emit(app)?;
+
+    if let GameStatus::Finished { result } = &ctrl.status {
+        GameOverEvent {
+            game_id: game_id.to_string(),
+            result: result.clone(),
+            moves: ctrl.moves.clone(),
+        }
+        .emit(app)?;
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn start_game(
@@ -1616,7 +1793,36 @@ pub async fn get_game_engine_logs(
 
 #[cfg(test)]
 mod tests {
-    use super::PlayerConfig;
+    use super::{validate_maia_players, GameConfig, GameController, MaiaConfig, PlayerConfig};
+    use crate::{engine::EngineOption, maia::MaiaVariety};
+
+    fn game_config(white: PlayerConfig, black: PlayerConfig) -> GameConfig {
+        GameConfig {
+            white,
+            black,
+            white_time_control: None,
+            black_time_control: None,
+            initial_fen: None,
+            initial_moves: Vec::new(),
+            opening_catalog_id: None,
+            opening_book: None,
+        }
+    }
+
+    fn maia_player() -> PlayerConfig {
+        PlayerConfig::Maia {
+            name: "Maia 1500".into(),
+            config: MaiaConfig {
+                engine_path: "lc0.exe".into(),
+                weights_path: "maia-1500.pb.gz".into(),
+                options: vec![EngineOption {
+                    name: "Threads".into(),
+                    value: "2".into(),
+                }],
+                variety: MaiaVariety::Normal,
+            },
+        }
+    }
 
     #[test]
     fn ignores_legacy_engine_strength_field() {
@@ -1634,5 +1840,41 @@ mod tests {
                 go: None,
             } if name == "Engine" && path == "engine.exe" && options.is_empty()
         ));
+    }
+
+    #[test]
+    fn only_allows_a_single_maia_opponent_against_a_human() {
+        let human = PlayerConfig::Human {
+            name: "Player".into(),
+        };
+        assert!(validate_maia_players(&game_config(maia_player(), human.clone())).is_ok());
+        assert!(validate_maia_players(&game_config(human.clone(), maia_player())).is_ok());
+        assert!(validate_maia_players(&game_config(maia_player(), maia_player())).is_err());
+        assert!(validate_maia_players(&game_config(
+            maia_player(),
+            PlayerConfig::Engine {
+                name: "Stockfish".into(),
+                path: "stockfish.exe".into(),
+                options: Vec::new(),
+                go: None,
+            },
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn maia_turn_respects_the_configured_color_and_opening_moves() {
+        let mut config = game_config(
+            PlayerConfig::Human {
+                name: "Player".into(),
+            },
+            maia_player(),
+        );
+        config.initial_moves = vec!["e2e4".into(), "e7e5".into()];
+        let mut controller = GameController::new("maia-test".into(), config).unwrap();
+        assert!(!controller.is_engine_turn());
+        controller.apply_move("g1f3").unwrap();
+        assert!(controller.is_engine_turn());
+        assert!(controller.is_maia_turn());
     }
 }

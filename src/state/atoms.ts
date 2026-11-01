@@ -35,6 +35,7 @@ import {
 } from "@/utils/lichess/explorer";
 import { getWinChance, normalizeScore } from "@/utils/score";
 import { genID, type Tab, tabSchema } from "@/utils/tabs";
+import { maiaSettingsSchema, type MaiaSettings } from "@/utils/maia";
 import { getEnginesDir } from "../utils/directories";
 import type { Session } from "../utils/session";
 import { createAsyncZodStorage, createZodStorage } from "./utils";
@@ -330,6 +331,12 @@ export const gamePlayer1SettingsAtom = atomWithStorage<OpponentSettings>(
 export const gamePlayer2SettingsAtom = atomWithStorage<OpponentSettings>(
     "game-player2-settings",
     defaultPlayerSettings,
+);
+
+export const gameMaiaSettingsAtom = atomWithStorage<MaiaSettings>(
+    "game-maia-settings",
+    { weightsDirectory: "", variety: "normal" },
+    createZodStorage(maiaSettingsSchema, localStorage),
 );
 
 export const gameSameTimeControlAtom = atomWithStorage<boolean>("game-same-time-control", true);

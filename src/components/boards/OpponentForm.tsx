@@ -4,6 +4,7 @@ import {
   Group,
   InputWrapper,
   SegmentedControl,
+  Select,
   Stack,
   TextInput,
 } from "@mantine/core";
@@ -15,6 +16,7 @@ import TimeInput, { type TimeType } from "@/components/common/TimeInput";
 import EngineSettingsForm from "@/components/panels/analysis/EngineSettingsForm";
 import type { TimeControlField } from "@/utils/clock";
 import type { EngineSettings, LocalEngine } from "@/utils/engines";
+import { getDefaultMaiaLevel } from "@/utils/maia";
 import { EnginesSelect } from "./EnginesSelect";
 
 export type OpponentSettings =
@@ -33,6 +35,13 @@ export type OpponentSettings =
       engineSettings?: EngineSettings;
       timeUnit?: TimeType;
       incrementUnit?: TimeType;
+    }
+  | {
+      type: "maia";
+      maiaLevel: number;
+      timeControl?: TimeControlField;
+      timeUnit?: TimeType;
+      incrementUnit?: TimeType;
     };
 
 export const DEFAULT_TIME_CONTROL: TimeControlField = {
@@ -45,27 +54,37 @@ export function OpponentForm({
   opponent,
   setOpponent,
   setOtherOpponent,
+  maiaLevels,
 }: {
   sameTimeControl: boolean;
   opponent: OpponentSettings;
   setOpponent: React.Dispatch<React.SetStateAction<OpponentSettings>>;
   setOtherOpponent: React.Dispatch<React.SetStateAction<OpponentSettings>>;
+  maiaLevels: number[];
 }) {
   const { t } = useTranslation();
 
-  function updateType(type: "engine" | "human") {
+  function updateType(type: "engine" | "human" | "maia") {
     if (type === "human") {
       setOpponent((prev) => ({
         ...prev,
         type: "human",
         name: "Player",
       }));
-    } else {
+    } else if (type === "engine") {
       setOpponent((prev) => ({
         ...prev,
         type: "engine",
         engine: null,
         go: ("go" in prev && prev.go) || { t: "Depth", c: 24 },
+      }));
+    } else {
+      setOpponent((prev) => ({
+        ...prev,
+        type: "maia",
+        maiaLevel:
+          getDefaultMaiaLevel(maiaLevels, prev.type === "maia" ? prev.maiaLevel : undefined) ??
+          1500,
       }));
     }
   }
@@ -92,9 +111,18 @@ export function OpponentForm({
               </Center>
             ),
           },
+          {
+            value: "maia",
+            label: (
+              <Center style={{ gap: 10 }}>
+                <IconCpu size={16} />
+                <span>{t("Board.Maia.Name")}</span>
+              </Center>
+            ),
+          },
         ]}
         value={opponent.type}
-        onChange={(v) => updateType(v as "human" | "engine")}
+        onChange={(v) => updateType(v as "human" | "engine" | "maia")}
       />
 
       {opponent.type === "human" && (
@@ -114,6 +142,26 @@ export function OpponentForm({
               engineSettings: engine?.settings || undefined,
             }))
           }
+        />
+      )}
+
+      {opponent.type === "maia" && (
+        <Select
+          label={t("Board.Maia.Level")}
+          data={maiaLevels.map((level) => ({
+            value: level.toString(),
+            label: `Maia ${level}`,
+          }))}
+          value={maiaLevels.includes(opponent.maiaLevel) ? opponent.maiaLevel.toString() : null}
+          onChange={(value) => {
+            if (value) {
+              const level = Number(value);
+              setOpponent((prev) => (prev.type === "maia" ? { ...prev, maiaLevel: level } : prev));
+            }
+          }}
+          placeholder={t("Board.Maia.NoLevels")}
+          disabled={maiaLevels.length === 0}
+          allowDeselect={false}
         />
       )}
 
@@ -214,7 +262,7 @@ export function OpponentForm({
               goMode={opponent.go}
               setGoMode={(go) =>
                 setOpponent((prev) => {
-                  if (prev.type === "human") {
+                  if (prev.type !== "engine") {
                     return prev;
                   }
                   return {
@@ -239,7 +287,7 @@ export function OpponentForm({
               }}
               setSettings={(fn) =>
                 setOpponent((prev) => {
-                  if (prev.type === "human") {
+                  if (prev.type !== "engine") {
                     return prev;
                   }
                   const newSettings = fn({

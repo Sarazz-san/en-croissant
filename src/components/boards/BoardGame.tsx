@@ -13,6 +13,7 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useToggle } from "@mantine/hooks";
 import useSWRImmutable from "swr/immutable";
 import {
@@ -49,6 +50,7 @@ import {
   currentPlayersAtom,
   enginesAtom,
   gameInputColorAtom,
+  gameMaiaSettingsAtom,
   gameOpeningBookEnabledAtom,
   gameOpeningBookMaxPlyAtom,
   gameOpeningBookPathAtom,
@@ -59,6 +61,7 @@ import {
 } from "@/state/atoms";
 import { positionFromFen } from "@/utils/chessops";
 import type { LocalEngine } from "@/utils/engines";
+import { getDefaultMaiaLevel, isLc0Engine, makeMaiaWeightsPath } from "@/utils/maia";
 import type { GameHeaders } from "@/utils/treeReducer";
 import {
   makeOpeningGameStart,
@@ -76,6 +79,7 @@ import Board from "./Board";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
 import { OpponentForm, type OpponentSettings } from "./OpponentForm";
+import { MaiaSettings } from "./MaiaSettings";
 import { gameAssistantSettingsAtom, GoodMovesSettings } from "./GoodMovesSettings";
 import { GoodMovesAssistant } from "./GoodMovesAssistant";
 import { gameOpeningStartSelectionAtom, OpeningStartSelector } from "./OpeningStartSelector";
@@ -128,8 +132,96 @@ function BoardGame() {
   const [player1Settings, setPlayer1Settings] = useAtom(gamePlayer1SettingsAtom);
   const [player2Settings, setPlayer2Settings] = useAtom(gamePlayer2SettingsAtom);
   const [assistantSettings, setAssistantSettings] = useAtom(gameAssistantSettingsAtom);
+  const [maiaSettings, setMaiaSettings] = useAtom(gameMaiaSettingsAtom);
+  const [maiaLevels, setMaiaLevels] = useState<number[]>([]);
+  const [lc0Probe, setLc0Probe] = useState<{
+    signature: string;
+    engine: LocalEngine | null;
+  } | null>(null);
   const [openingSelection] = useAtom(gameOpeningStartSelectionAtom);
   const engines = useAtomValue(enginesAtom);
+  const lc0Candidates = useMemo(
+    () =>
+      (engines ?? []).filter(
+        (engine): engine is LocalEngine =>
+          engine.type === "local" && /lc0|leela chess zero/i.test(`${engine.name} ${engine.path}`),
+      ),
+    [engines],
+  );
+  const lc0Signature = lc0Candidates.map((engine) => `${engine.id}:${engine.path}`).join("|");
+  const lc0Status =
+    engines === undefined
+      ? "loading"
+      : lc0Candidates.length === 0
+        ? "missing"
+        : lc0Probe?.signature !== lc0Signature
+          ? "loading"
+          : lc0Probe.engine
+            ? "available"
+            : "missing";
+  const lc0Engine = lc0Status === "available" ? (lc0Probe?.engine ?? null) : null;
+  const onMaiaLevelsChange = useCallback(
+    (levels: number[]) => {
+      setMaiaLevels(levels);
+      setPlayer1Settings((prev) =>
+        prev.type === "maia"
+          ? {
+              ...prev,
+              maiaLevel: getDefaultMaiaLevel(levels, prev.maiaLevel) ?? prev.maiaLevel,
+            }
+          : prev,
+      );
+      setPlayer2Settings((prev) =>
+        prev.type === "maia"
+          ? {
+              ...prev,
+              maiaLevel: getDefaultMaiaLevel(levels, prev.maiaLevel) ?? prev.maiaLevel,
+            }
+          : prev,
+      );
+    },
+    [setPlayer1Settings, setPlayer2Settings],
+  );
+  const maiaUnsupportedMatch =
+    (player1Settings.type === "maia" && player2Settings.type !== "human") ||
+    (player2Settings.type === "maia" && player1Settings.type !== "human");
+  const maiaSelected = player1Settings.type === "maia" || player2Settings.type === "maia";
+
+  useEffect(() => {
+    if (!maiaSelected || engines === undefined) return;
+    let active = true;
+    if (lc0Candidates.length === 0) return;
+    void (async () => {
+      for (const candidate of lc0Candidates) {
+        const result = await commands.getEngineConfig(candidate.path);
+        if (!active) return;
+        if (result.status === "ok") {
+          const config = result.data;
+          if (
+            isLc0Engine(
+              config.name,
+              config.options.map((option) => option.value.name),
+            )
+          ) {
+            setLc0Probe({ signature: lc0Signature, engine: candidate });
+            return;
+          }
+        }
+      }
+      if (active) {
+        setLc0Probe({ signature: lc0Signature, engine: null });
+      }
+    })().catch((error: unknown) => {
+      if (active) {
+        console.error("Could not inspect lc0 UCI options:", error);
+        setLc0Probe({ signature: lc0Signature, engine: null });
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [engines, lc0Candidates, lc0Signature, maiaSelected]);
   const {
     data: openingCatalog,
     isLoading: isOpeningCatalogLoading,
@@ -141,13 +233,28 @@ function BoardGame() {
   );
   const selectedOpening = resolveOpeningSelection(openingFamilies, openingSelection);
   const player1Name =
-    player1Settings.type === "human" ? player1Settings.name : player1Settings.engine?.name;
+    player1Settings.type === "human"
+      ? player1Settings.name
+      : player1Settings.type === "maia"
+        ? `Maia ${player1Settings.maiaLevel}`
+        : player1Settings.engine?.name;
   const player2Name =
-    player2Settings.type === "human" ? player2Settings.name : player2Settings.engine?.name;
+    player2Settings.type === "human"
+      ? player2Settings.name
+      : player2Settings.type === "maia"
+        ? `Maia ${player2Settings.maiaLevel}`
+        : player2Settings.engine?.name;
   const player1Color = inputColor === "random" ? null : inputColor === "white" ? "white" : "black";
   const player2Color = player1Color === null ? null : player1Color === "white" ? "black" : "white";
   const player1AssistanceLabel = resolveAssistancePlayerLabel(player1Name, player1Color, 1);
   const player2AssistanceLabel = resolveAssistancePlayerLabel(player2Name, player2Color, 2);
+  const maiaPlayerSettings = maiaSelected
+    ? player1Settings.type === "maia"
+      ? player1Settings
+      : player2Settings.type === "maia"
+        ? player2Settings
+        : null
+    : null;
 
   function getPlayers() {
     let isPlayer1White = inputColor === "white";
@@ -196,11 +303,11 @@ function BoardGame() {
   const [openingBookEnabled, setOpeningBookEnabled] = useAtom(gameOpeningBookEnabledAtom);
   const [openingBookMaxPly, setOpeningBookMaxPly] = useAtom(gameOpeningBookMaxPlyAtom);
 
-  const hasEngine = players.white.type === "engine" || players.black.type === "engine";
+  const hasEngine = players.white.type !== "human" || players.black.type !== "human";
 
   const isPlayerVsEngine =
-    (players.white.type === "human" && players.black.type === "engine") ||
-    (players.black.type === "human" && players.white.type === "engine");
+    (players.white.type === "human" && players.black.type !== "human") ||
+    (players.black.type === "human" && players.white.type !== "human");
 
   const isHumanVsHuman = players.white.type === "human" && players.black.type === "human";
   const assistantEngine =
@@ -217,9 +324,9 @@ function BoardGame() {
   const fetchEngineLogs = useCallback(async () => {
     if (!gameId || !hasEngine) return;
     let color = logsColor;
-    if (players.white.type === "human" && players.black.type === "engine") {
+    if (players.white.type === "human" && players.black.type !== "human") {
       color = "black";
-    } else if (players.black.type === "human" && players.white.type === "engine") {
+    } else if (players.black.type === "human" && players.white.type !== "human") {
       color = "white";
     }
     const result = await commands.getGameEngineLogs(gameId, color);
@@ -329,6 +436,21 @@ function BoardGame() {
         name: settings.name ?? "Player",
       };
     }
+    if (settings.type === "maia") {
+      return {
+        type: "maia",
+        name: `Maia ${settings.maiaLevel}`,
+        config: {
+          enginePath: lc0Engine?.path ?? "",
+          weightsPath: makeMaiaWeightsPath(maiaSettings.weightsDirectory, settings.maiaLevel),
+          options: (lc0Engine?.settings ?? []).map((option) => ({
+            name: option.name,
+            value: option.value?.toString() ?? "",
+          })),
+          variety: maiaSettings.variety,
+        },
+      };
+    }
     return {
       type: "engine",
       name: settings.engine?.name ?? "Engine",
@@ -358,6 +480,35 @@ function BoardGame() {
   async function startGame() {
     if (openingSelection && !selectedOpening) return;
     const playerSettings = getPlayers();
+    const maiaPlayer =
+      playerSettings.white.type === "maia"
+        ? playerSettings.white
+        : playerSettings.black.type === "maia"
+          ? playerSettings.black
+          : null;
+    if (maiaPlayer) {
+      if (maiaUnsupportedMatch) {
+        notifications.show({
+          title: t("Common.Error"),
+          message: t("Board.Maia.UnsupportedMatch"),
+          color: "red",
+        });
+        return;
+      }
+      if (
+        lc0Engine === null ||
+        !maiaLevels.includes(maiaPlayer.maiaLevel) ||
+        !maiaSettings.weightsDirectory
+      ) {
+        notifications.show({
+          title: t("Common.Error"),
+          message:
+            lc0Status === "missing" ? t("Board.Maia.Lc0Missing") : t("Board.Maia.WeightsMissing"),
+          color: "red",
+        });
+        return;
+      }
+    }
     const playerAssistances = resolvePlayerAssistance(
       assistantSettings,
       player1Settings.type === "human",
@@ -393,7 +544,7 @@ function BoardGame() {
     }
 
     const boardOrientation =
-      playerSettings.black.type === "human" && playerSettings.white.type === "engine"
+      playerSettings.black.type === "human" && playerSettings.white.type !== "human"
         ? "black"
         : "white";
 
@@ -451,13 +602,13 @@ function BoardGame() {
       const dateStr = now.toISOString().slice(0, 10).replace(/-/g, ".");
       const timeStr = now.toISOString().slice(11, 19);
 
-      const whiteIsEngine = playerSettings.white.type === "engine";
-      const blackIsEngine = playerSettings.black.type === "engine";
+      const whiteIsEngine = playerSettings.white.type !== "human";
+      const blackIsEngine = playerSettings.black.type !== "human";
       let eventStr = "Casual Game";
       if (whiteIsEngine && blackIsEngine) {
         eventStr = "Engine Match";
       } else if (whiteIsEngine || blackIsEngine) {
-        eventStr = "Player vs Engine";
+        eventStr = maiaPlayer ? "Player vs Maia" : "Player vs Engine";
       } else {
         eventStr = "Player Match";
       }
@@ -523,6 +674,11 @@ function BoardGame() {
       );
     } catch (err) {
       console.error("Failed to start game:", err);
+      notifications.show({
+        title: t("Common.Error"),
+        message: err instanceof Error ? err.message : String(err),
+        color: "red",
+      });
     }
   }
 
@@ -615,6 +771,15 @@ function BoardGame() {
       setResult(gameResultToOutcome(payload.result));
     });
 
+    const unlistenGameError = events.gameErrorEvent.listen(({ payload }) => {
+      if (payload.gameId !== currentGameId) return;
+      notifications.show({
+        title: t("Board.Maia.MoveFailedTitle"),
+        message: payload.message,
+        color: "red",
+      });
+    });
+
     return () => {
       if (throttleTimerRef.current) {
         clearTimeout(throttleTimerRef.current);
@@ -623,8 +788,9 @@ function BoardGame() {
       unlistenMove.then((f) => f());
       unlistenClock.then((f) => f());
       unlistenGameOver.then((f) => f());
+      unlistenGameError.then((f) => f());
     };
-  }, [gameId, gameState, scheduleUpdate, setGameState, setResult]);
+  }, [gameId, gameState, scheduleUpdate, setGameState, setResult, t]);
 
   useEffect(() => {
     if (gameState === "playing" && gameId) {
@@ -786,6 +952,7 @@ function BoardGame() {
                             opponent={player1Settings}
                             setOpponent={setPlayer1Settings}
                             setOtherOpponent={setPlayer2Settings}
+                            maiaLevels={maiaLevels}
                           />
                           <Divider orientation="vertical" />
                           <OpponentForm
@@ -793,12 +960,25 @@ function BoardGame() {
                             opponent={player2Settings}
                             setOpponent={setPlayer2Settings}
                             setOtherOpponent={setPlayer1Settings}
+                            maiaLevels={maiaLevels}
                           />
                         </Group>
                       </Box>
 
                       <Paper withBorder p="sm">
                         <Stack>
+                          {maiaPlayerSettings && (
+                            <>
+                              <Divider variant="dashed" label={t("Board.Maia.Settings")} />
+                              <MaiaSettings
+                                settings={maiaSettings}
+                                setSettings={setMaiaSettings}
+                                onLevelsChange={onMaiaLevelsChange}
+                                engineStatus={lc0Status}
+                                unsupportedMatch={maiaUnsupportedMatch}
+                              />
+                            </>
+                          )}
                           <Checkbox
                             label={t("Board.Opponent.SameTimeControl")}
                             checked={sameTimeControl}
@@ -872,7 +1052,16 @@ function BoardGame() {
                     onClick={startGame}
                     fullWidth
                     variant="light"
-                    disabled={error !== null || (openingSelection !== null && !selectedOpening)}
+                    disabled={
+                      error !== null ||
+                      (openingSelection !== null && !selectedOpening) ||
+                      (maiaPlayerSettings !== null &&
+                        (maiaUnsupportedMatch ||
+                          lc0Status !== "available" ||
+                          lc0Engine === null ||
+                          !maiaSettings.weightsDirectory ||
+                          !maiaLevels.includes(maiaPlayerSettings.maiaLevel)))
+                    }
                   >
                     {t("Board.Opponent.StartGame")}
                   </Button>
