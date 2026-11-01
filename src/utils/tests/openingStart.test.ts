@@ -1,5 +1,5 @@
 import { Chess } from "chessops/chess";
-import { makeFen, parseFen } from "chessops/fen";
+import { INITIAL_FEN, makeFen, parseFen } from "chessops/fen";
 import { parseUci } from "chessops";
 import { expect, test } from "vitest";
 import type { OpeningCatalogEntry } from "@/bindings";
@@ -56,30 +56,48 @@ test("uses the shortest available line when the family has no standalone record"
     expect(groupOpeningCatalog([longer, shortest])[0].defaultOpening).toBe(shortest);
 });
 
-test("an opening line can start with Black to move", () => {
-    const selected = opening();
-    const start = makeOpeningGameStart(selected);
-    let position = Chess.fromSetup(
-        parseFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap(),
-    ).unwrap();
+test.each(["human-human", "human-engine", "engine-engine"] as const)(
+    "starts a %s game with the opening line and its final side to move",
+    () => {
+        const selected = opening();
+        const start = makeOpeningGameStart(selected, "unused-current-fen", ["d2d4"]);
+        let position = Chess.fromSetup(
+            parseFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap(),
+        ).unwrap();
 
-    for (const uci of start.initialMoves) {
-        const move = parseUci(uci);
-        if (!move || !("from" in move)) throw new Error(`Invalid opening move: ${uci}`);
-        position.play(move);
-    }
+        expect(start.initialFen).toBeNull();
+        expect(start.initialMoves).toEqual(selected.moves);
+        for (const uci of start.initialMoves) {
+            const move = parseUci(uci);
+            if (!move || !("from" in move)) throw new Error(`Invalid opening move: ${uci}`);
+            position.play(move);
+        }
 
-    expect(position.turn).toBe("black");
-    expect(makeFen(position.toSetup())).toBe(selected.finalFen);
-});
+        expect(position.turn).toBe("black");
+        expect(makeFen(position.toSetup())).toBe(selected.finalFen);
+    },
+);
 
 test("preserves a one-move opening line", () => {
-    const start = makeOpeningGameStart(opening());
+    const start = makeOpeningGameStart(opening(), "unused-current-fen", ["d2d4"]);
 
     expect(start).toEqual({ initialFen: null, initialMoves: ["e2e4"] });
 });
 
 test("does not add opening data when no opening is selected", () => {
-    expect(makeOpeningGameStart(null)).toEqual({ initialFen: null, initialMoves: [] });
+    expect(makeOpeningGameStart(null, INITIAL_FEN, [])).toEqual({
+        initialFen: null,
+        initialMoves: [],
+    });
     expect(resolveOpeningSelection(groupOpeningCatalog([opening()]), null)).toBeNull();
+});
+
+test("preserves a custom setup when no opening is selected", () => {
+    const currentFen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    const currentMoves = ["e2e4"];
+
+    expect(makeOpeningGameStart(null, currentFen, currentMoves)).toEqual({
+        initialFen: currentFen,
+        initialMoves: currentMoves,
+    });
 });

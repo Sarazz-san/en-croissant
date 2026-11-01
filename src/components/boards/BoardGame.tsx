@@ -25,7 +25,6 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Piece } from "chessops";
 import { makeUci, parseUci } from "chessops";
-import { INITIAL_FEN } from "chessops/fen";
 import { useAtom, useAtomValue } from "jotai";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -130,8 +129,6 @@ function BoardGame() {
     [openingCatalog],
   );
   const selectedOpening = resolveOpeningSelection(openingFamilies, openingSelection);
-  const hasConfiguredEngine =
-    player1Settings.type === "engine" || player2Settings.type === "engine";
 
   function getPlayers() {
     let isPlayer1White = inputColor === "white";
@@ -328,7 +325,7 @@ function BoardGame() {
   }
 
   async function startGame() {
-    if (hasConfiguredEngine && openingSelection && !selectedOpening) return;
+    if (openingSelection && !selectedOpening) return;
     const playerSettings = getPlayers();
     setPlayers(playerSettings);
     setGoodMoveSuggestionsState([]);
@@ -359,9 +356,8 @@ function BoardGame() {
     const newGameId = `${activeTab}-game`;
     setGameId(newGameId);
 
-    const openingForGame = hasConfiguredEngine ? selectedOpening : null;
-    const openingStart = makeOpeningGameStart(openingForGame);
-    const initialMoves = openingForGame ? openingStart.initialMoves : getTreeMoves();
+    const openingForGame = selectedOpening;
+    const openingStart = makeOpeningGameStart(openingForGame, root.fen, getTreeMoves());
 
     const config: GameConfig = {
       white: toPlayerConfig(playerSettings.white),
@@ -378,12 +374,8 @@ function BoardGame() {
             increment: playerSettings.black.timeControl.increment ?? 0,
           }
         : null,
-      initialFen: openingForGame
-        ? openingStart.initialFen
-        : root.fen === INITIAL_FEN
-          ? null
-          : root.fen,
-      initialMoves,
+      initialFen: openingStart.initialFen,
+      initialMoves: openingStart.initialMoves,
       openingCatalogId: openingForGame?.id ?? null,
       openingBook:
         openingBookEnabled && openingBookPath
@@ -815,7 +807,6 @@ function BoardGame() {
                             catalog={openingCatalog}
                             loading={isOpeningCatalogLoading}
                             error={openingCatalogError}
-                            disabled={!hasConfiguredEngine}
                           />
                           <GoodMovesSettings
                             defaultEngine={defaultAssistantEngine}
@@ -833,10 +824,7 @@ function BoardGame() {
                     onClick={startGame}
                     fullWidth
                     variant="light"
-                    disabled={
-                      error !== null ||
-                      (hasConfiguredEngine && openingSelection !== null && !selectedOpening)
-                    }
+                    disabled={error !== null || (openingSelection !== null && !selectedOpening)}
                   >
                     {t("Board.Opponent.StartGame")}
                   </Button>

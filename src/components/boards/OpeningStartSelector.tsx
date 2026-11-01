@@ -19,12 +19,12 @@ export function OpeningStartSelector({
   catalog,
   loading,
   error,
-  disabled,
+  disabled = false,
 }: {
   catalog: OpeningCatalogEntry[] | undefined;
   loading: boolean;
   error: unknown;
-  disabled: boolean;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [selection, setSelection] = useAtom(gameOpeningStartSelectionAtom);

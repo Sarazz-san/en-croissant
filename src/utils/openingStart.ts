@@ -1,4 +1,5 @@
 import type { OpeningCatalogEntry } from "@/bindings";
+import { INITIAL_FEN } from "chessops/fen";
 
 export type OpeningStartSelection = {
     family: string;
@@ -57,12 +58,20 @@ export function resolveOpeningSelection(
     );
 }
 
-export function makeOpeningGameStart(opening: OpeningCatalogEntry | null): {
-    initialFen: null;
+export function makeOpeningGameStart(
+    opening: OpeningCatalogEntry | null,
+    currentFen: string,
+    currentMoves: string[],
+): {
+    initialFen: string | null;
     initialMoves: string[];
 } {
+    if (opening) {
+        return { initialFen: null, initialMoves: [...opening.moves] };
+    }
+
     return {
-        initialFen: null,
-        initialMoves: opening ? [...opening.moves] : [],
+        initialFen: currentFen === INITIAL_FEN ? null : currentFen,
+        initialMoves: [...currentMoves],
     };
 }
