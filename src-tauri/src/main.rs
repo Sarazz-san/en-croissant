@@ -18,6 +18,7 @@ mod opening;
 mod pgn;
 mod progress;
 mod puzzle;
+mod puzzle_history;
 mod sound;
 
 use std::path::PathBuf;
@@ -56,8 +57,13 @@ use crate::lexer::lex_pgn;
 use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
 use crate::puzzle::{
-    delete_puzzle_database, get_puzzle, get_puzzle_db_info, get_puzzle_themes,
-    get_themes_for_puzzle,
+    delete_puzzle_database, get_puzzle, get_puzzle_by_id, get_puzzle_db_info,
+    get_puzzle_length_ranges, get_puzzle_themes, get_themes_for_puzzle,
+};
+use crate::puzzle_history::{
+    add_puzzle_to_session, clear_puzzle_session, export_puzzle_history,
+    finish_puzzle_session_entry, import_puzzle_history, load_puzzle_session, reset_puzzle_history,
+    select_puzzle_session_entry, update_puzzle_session_progress,
 };
 use crate::sound::get_sound_server_port;
 use crate::{
@@ -138,6 +144,17 @@ fn main() {
             get_engine_logs,
             memory_size,
             get_puzzle,
+            get_puzzle_by_id,
+            get_puzzle_length_ranges,
+            load_puzzle_session,
+            add_puzzle_to_session,
+            select_puzzle_session_entry,
+            update_puzzle_session_progress,
+            finish_puzzle_session_entry,
+            clear_puzzle_session,
+            export_puzzle_history,
+            import_puzzle_history,
+            reset_puzzle_history,
             search_opening_name,
             get_opening_catalog,
             get_opening_from_fen,

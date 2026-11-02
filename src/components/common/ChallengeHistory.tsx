@@ -75,6 +75,21 @@ function ChallengeHistory({
               </Text>
             </Stack>
           ))
+          .with("abandoned", () => (
+            <Stack key={i} gap={0}>
+              <ActionIcon
+                onClick={() => select(i)}
+                variant="light"
+                color="gray"
+                style={{ border: isCurrent ? "2px solid gray" : "none" }}
+              >
+                <IconX color="gray" />
+              </ActionIcon>
+              <Text ta="center" fz="xs" c="dimmed">
+                {p.label}
+              </Text>
+            </Stack>
+          ))
           .exhaustive();
       })}
     </Group>

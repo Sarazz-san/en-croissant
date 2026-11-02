@@ -385,6 +385,14 @@ export const puzzleRatingRangeAtom = atomWithStorage<[number, number]>(
 );
 
 export const puzzleThemeAtom = atomWithStorage<string | null>("puzzle-theme", null);
+export const puzzleThemesAtom = atomWithStorage<string[] | null>("puzzle-themes", null);
+export const puzzleThemeMatchAtom = atomWithStorage<"any" | "all">("puzzle-theme-match", "any");
+export const puzzleMinPopularityAtom = atomWithStorage<number>("puzzle-min-popularity", 0);
+export const puzzleSolutionLengthAtom = atomWithStorage<"any" | "short" | "medium" | "long">(
+    "puzzle-solution-length",
+    "any",
+);
+export const puzzleColorAtom = atomWithStorage<"both" | "white" | "black">("puzzle-color", "both");
 
 export const coverageMinGamesAtom = atomWithStorage<number>("coverage-min-games", 50);
 

@@ -3,7 +3,7 @@ import { readDir } from "@tauri-apps/plugin-fs";
 import { commands, type PuzzleDatabaseInfo } from "@/bindings";
 import { getPuzzlesDir } from "@/utils/directories";
 
-export type Completion = "correct" | "incorrect" | "incomplete";
+export type Completion = "correct" | "incorrect" | "incomplete" | "abandoned";
 
 export interface Puzzle {
     id: number;
@@ -14,6 +14,12 @@ export interface Puzzle {
     popularity: number;
     nb_plays: number;
     completion: Completion;
+    database?: string;
+    sessionEntryId?: string;
+    sessionPosition?: number;
+    playerColor?: "white" | "black";
+    hintsUsed?: number;
+    solutionShown?: boolean;
     timeSpent?: number;
     themes?: string[];
 }
