@@ -2,7 +2,6 @@ import { resolve } from "@tauri-apps/api/path";
 import { readDir } from "@tauri-apps/plugin-fs";
 import { commands, type PuzzleDatabaseInfo } from "@/bindings";
 import { getPuzzlesDir } from "@/utils/directories";
-import { unwrap } from "./unwrap";
 
 export type Completion = "correct" | "incorrect" | "incomplete";
 
@@ -19,17 +18,47 @@ export interface Puzzle {
     themes?: string[];
 }
 
-async function getPuzzleDatabase(name: string): Promise<PuzzleDatabaseInfo | null> {
+export type PuzzleDatabaseLoadError = {
+    title: string;
+    message: string;
+};
+
+async function getPuzzleDatabase(
+    name: string,
+): Promise<{ database: PuzzleDatabaseInfo | null; error: PuzzleDatabaseLoadError | null }> {
     const puzzlesDir = await getPuzzlesDir();
     const path = await resolve(puzzlesDir, name);
-    return unwrap(await commands.getPuzzleDbInfo(path));
+    const result = await commands.getPuzzleDbInfo(path);
+    if (result.status === "error") {
+        return { database: null, error: { title: name, message: result.error } };
+    }
+    return { database: result.data, error: null };
 }
 
-export async function getPuzzleDatabases(): Promise<PuzzleDatabaseInfo[]> {
+export async function getPuzzleDatabases(): Promise<{
+    databases: PuzzleDatabaseInfo[];
+    errors: PuzzleDatabaseLoadError[];
+}> {
     const puzzlesDir = await getPuzzlesDir();
     const files = await readDir(puzzlesDir);
     const dbs = files.filter((file) => /\.(duckdb|db3)$/i.test(file.name ?? ""));
-    return (await Promise.allSettled(dbs.map((db) => getPuzzleDatabase(db.name)))).flatMap((r) =>
-        r.status === "fulfilled" && r.value ? [r.value] : [],
+    const results = await Promise.all(
+        dbs.map(async (db) => {
+            try {
+                return await getPuzzleDatabase(db.name);
+            } catch (error) {
+                return {
+                    database: null,
+                    error: {
+                        title: db.name,
+                        message: error instanceof Error ? error.message : String(error),
+                    },
+                };
+            }
+        }),
     );
+    return {
+        databases: results.flatMap((result) => (result.database ? [result.database] : [])),
+        errors: results.flatMap((result) => (result.error ? [result.error] : [])),
+    };
 }

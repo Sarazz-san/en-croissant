@@ -50,6 +50,7 @@ import {
 } from "@/state/atoms";
 import { positionFromFen } from "@/utils/chessops";
 import { formatThemeLabel, formatTime } from "@/utils/format";
+import { playPuzzleSolution } from "@/utils/puzzlePlayback";
 import { type Completion, getPuzzleDatabases, type Puzzle } from "@/utils/puzzles";
 import { createTab } from "@/utils/tabs";
 import { defaultTree } from "@/utils/treeReducer";
@@ -78,15 +79,23 @@ function Puzzles({ id }: { id: string }) {
   const [currentPuzzle, setCurrentPuzzle] = useAtom(currentPuzzleAtom);
 
   const [puzzleDbs, setPuzzleDbs] = useState<PuzzleDatabaseInfo[]>([]);
+  const [puzzleDbErrors, setPuzzleDbErrors] = useState<{ title: string; message: string }[]>([]);
+  const [databaseScanError, setDatabaseScanError] = useState<string | null>(null);
   const [selectedDb, setSelectedDb] = useAtom(selectedPuzzleDbAtom);
 
   const [settingsOpened, setSettingsOpened] = useState(false);
 
   useEffect(() => {
-    getPuzzleDatabases().then((databases) => {
-      setPuzzleDbs(databases);
-      setSelectedDb((current) => (databases.some((db) => db.path === current) ? current : null));
-    });
+    getPuzzleDatabases()
+      .then(({ databases, errors }) => {
+        setPuzzleDbs(databases);
+        setPuzzleDbErrors(errors);
+        setDatabaseScanError(null);
+        setSelectedDb((current) => (databases.some((db) => db.path === current) ? current : null));
+      })
+      .catch((error: unknown) => {
+        setDatabaseScanError(error instanceof Error ? error.message : String(error));
+      });
   }, [setSelectedDb]);
 
   const [ratingRange, setRatingRange] = useAtom(puzzleRatingRangeAtom);
@@ -146,6 +155,10 @@ function Puzzles({ id }: { id: string }) {
   }
 
   const solutionAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => solutionAbortRef.current?.abort();
+  }, []);
 
   async function generatePuzzle(db: string, force: boolean = false) {
     let nextIndex = puzzles.findIndex((p, i) => i > currentPuzzle && p.completion === "incomplete");
@@ -318,10 +331,11 @@ function Puzzles({ id }: { id: string }) {
             opened={addOpened}
             setOpened={setAddOpened}
             setPuzzleDbs={setPuzzleDbs}
+            setPuzzleDbErrors={setPuzzleDbErrors}
           />
           <ConfirmModal
-            title="Delete Puzzle Database"
-            description="Are you sure you want to delete this puzzle database?"
+            title={t("Puzzle.DeleteDatabase.Title")}
+            description={t("Puzzle.DeleteDatabase.Description")}
             opened={deleteModalOpened}
             onClose={() => setDeleteModalOpened(false)}
             onConfirm={async () => {
@@ -358,7 +372,7 @@ function Puzzles({ id }: { id: string }) {
               }}
             />
             <Group gap="xs">
-              <Tooltip label="Delete database">
+              <Tooltip label={t("Puzzle.DeleteDatabase.Tooltip")}>
                 <ActionIcon
                   color="red"
                   disabled={!selectedDb}
@@ -373,6 +387,24 @@ function Puzzles({ id }: { id: string }) {
                 </ActionIcon>
               </Tooltip>
             </Group>
+            {(databaseScanError || puzzleDbErrors.length > 0) && (
+              <Stack gap="xs" mb="sm">
+                {databaseScanError && (
+                  <Alert color="red" title={t("Puzzle.DatabaseListError")}>
+                    {databaseScanError}
+                  </Alert>
+                )}
+                {puzzleDbErrors.map((error) => (
+                  <Alert key={error.title} color="red" title={error.title}>
+                    {error.message.startsWith("LEGACY_PUZZLE_DATABASE|")
+                      ? t("Puzzle.LegacyDatabaseMoved", {
+                          path: error.message.split("|", 2)[1],
+                        })
+                      : error.message}
+                  </Alert>
+                ))}
+              </Stack>
+            )}
           </Group>
           <Accordion
             value={settingsOpened ? "settings" : null}
@@ -385,10 +417,10 @@ function Puzzles({ id }: { id: string }) {
                   {themesTableMissing && (
                     <Alert
                       icon={<IconAlertTriangle />}
-                      title="Puzzle database outdated"
+                      title={t("Puzzle.DatabaseOutdated.Title")}
                       color="yellow"
                     >
-                      This database does not support themes. Update to the latest puzzle DB.
+                      {t("Puzzle.DatabaseOutdated.Description")}
                     </Alert>
                   )}
                   <div>
@@ -410,8 +442,8 @@ function Puzzles({ id }: { id: string }) {
                     />
                   </div>
                   <Select
-                    label="Theme"
-                    placeholder="All themes"
+                    label={t("Puzzle.Theme")}
+                    placeholder={t("Puzzle.AllThemes")}
                     data={availableThemes.map((theme) => ({
                       label: formatThemeLabel(theme),
                       value: theme,
@@ -567,7 +599,7 @@ function Puzzles({ id }: { id: string }) {
                   onClick={() =>
                     createTab({
                       tab: {
-                        name: "Puzzle Analysis",
+                        name: t("Puzzle.AnalysisTab"),
                         type: "analysis",
                       },
                       setTabs,
@@ -590,6 +622,8 @@ function Puzzles({ id }: { id: string }) {
               <Tooltip label={t("Puzzle.ClearSession")}>
                 <ActionIcon
                   onClick={() => {
+                    solutionAbortRef.current?.abort();
+                    setIsPlayingSolution(false);
                     setPuzzles([]);
                     reset();
                     setTimerStart(null);
@@ -662,20 +696,19 @@ function Puzzles({ id }: { id: string }) {
                 solutionAbortRef.current = abortController;
 
                 const curPuzzle = puzzles[currentPuzzle];
+                if (!curPuzzle) return;
                 if (curPuzzle.completion === "incomplete") {
-                  changeCompletion("incorrect");
+                  await changeCompletion("incorrect");
                 }
                 setIsPlayingSolution(true);
                 goToStart();
-                for (let i = 0; i < curPuzzle.moves.length; i++) {
-                  if (abortController.signal.aborted) break;
+                await playPuzzleSolution(curPuzzle.moves, abortController.signal, (uci) => {
                   makeMove({
-                    payload: parseUci(curPuzzle.moves[i])!,
+                    payload: parseUci(uci)!,
                     mainline: true,
                   });
-                  await new Promise((r) => setTimeout(r, 500));
-                }
-                setIsPlayingSolution(false);
+                });
+                if (!abortController.signal.aborted) setIsPlayingSolution(false);
               }}
               disabled={puzzles.length === 0}
             >

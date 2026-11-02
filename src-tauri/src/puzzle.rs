@@ -1,6 +1,6 @@
 use std::{
     collections::VecDeque,
-    fs::remove_file,
+    fs::{create_dir_all, remove_file, rename},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -9,6 +9,7 @@ use duckdb::{params, AccessMode, Config, Connection};
 use once_cell::sync::Lazy;
 use serde::Serialize;
 use specta::Type;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{db::Puzzle, error::Error};
 
@@ -31,6 +32,31 @@ fn open_database(path: &Path) -> Result<Connection, Error> {
 }
 
 static PUZZLE_CACHE: Lazy<Mutex<PuzzleCache>> = Lazy::new(|| Mutex::new(PuzzleCache::new()));
+static QUARANTINE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn quarantine_legacy_database(path: &Path) -> Result<PathBuf, Error> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let obsolete_dir = parent.join("obsolete");
+    create_dir_all(&obsolete_dir)?;
+
+    let filename = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("Puzzle database has no filename"))?;
+    let stem = filename.to_string_lossy();
+    loop {
+        let sequence = QUARANTINE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let destination =
+            obsolete_dir.join(format!("{stem}.legacy-{}-{sequence}", std::process::id()));
+        if destination.exists() {
+            continue;
+        }
+        match rename(path, &destination) {
+            Ok(()) => return Ok(destination),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
 
 #[derive(Debug)]
 struct PuzzleCache {
@@ -149,8 +175,12 @@ pub async fn get_puzzle_db_info(file: PathBuf) -> Result<Option<PuzzleDatabaseIn
 fn database_info(path: PathBuf) -> Result<Option<PuzzleDatabaseInfo>, Error> {
     match is_legacy_database(&path) {
         Ok(true) => {
-            delete_puzzle_database(path.to_string_lossy().into_owned())?;
-            return Ok(None);
+            let quarantined = quarantine_legacy_database(&path)?;
+            return Err(std::io::Error::other(format!(
+                "LEGACY_PUZZLE_DATABASE|{}",
+                quarantined.display()
+            ))
+            .into());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -209,4 +239,41 @@ pub fn get_themes_for_puzzle(file: String, puzzle_id: i32) -> Result<Vec<String>
         .query_map([puzzle_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_database_is_moved_to_obsolete_without_overwriting_existing_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("puzzles.db3");
+        std::fs::write(&database, b"SQLite format 3\0old database contents").unwrap();
+
+        let obsolete = directory.path().join("obsolete");
+        create_dir_all(&obsolete).unwrap();
+        let existing = obsolete.join("puzzles.db3.legacy-existing");
+        std::fs::write(&existing, b"keep this file").unwrap();
+
+        let result = database_info(database.clone());
+
+        assert!(result.is_err());
+        assert!(!database.exists());
+        assert_eq!(std::fs::read(existing).unwrap(), b"keep this file");
+        let quarantined = std::fs::read_dir(obsolete)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                !path
+                    .to_string_lossy()
+                    .ends_with("puzzles.db3.legacy-existing")
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read(quarantined).unwrap(),
+            b"SQLite format 3\0old database contents"
+        );
+    }
 }
