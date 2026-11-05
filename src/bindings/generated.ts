@@ -104,6 +104,30 @@ async getPuzzleLengthRanges(file: string) : Promise<Result<PuzzleLengthRanges, s
     else return { status: "error", error: e  as any };
 }
 },
+async getLegacyPuzzleConversionInfo(source: string) : Promise<Result<LegacyPuzzleConversionInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_legacy_puzzle_conversion_info", { source }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async convertLegacyPuzzleDatabase(source: string, conversionId: string) : Promise<Result<PuzzleConversionSummary, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("convert_legacy_puzzle_database", { source, conversionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelLegacyPuzzleConversion(conversionId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_legacy_puzzle_conversion", { conversionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async loadPuzzleSession() : Promise<Result<PuzzleSessionState, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_puzzle_session") };
@@ -600,7 +624,8 @@ databaseProgress: DatabaseProgress,
 gameErrorEvent: GameErrorEvent,
 gameMoveEvent: GameMoveEvent,
 gameOverEvent: GameOverEvent,
-progressEvent: ProgressEvent
+progressEvent: ProgressEvent,
+puzzleConversionProgress: PuzzleConversionProgress
 }>({
 bestMovesPayload: "best-moves-payload",
 clockUpdateEvent: "clock-update-event",
@@ -608,7 +633,8 @@ databaseProgress: "database-progress",
 gameErrorEvent: "game-error-event",
 gameMoveEvent: "game-move-event",
 gameOverEvent: "game-over-event",
-progressEvent: "progress-event"
+progressEvent: "progress-event",
+puzzleConversionProgress: "puzzle-conversion-progress"
 })
 
 /** user-defined constants **/
@@ -644,6 +670,7 @@ export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "averageElo" | 
 export type GameState = { gameId: string; status: GameStatus; initialFen: string; moves: GameMove[]; currentFen: string; ply: number; turn: string; whiteTime: bigint | null; blackTime: bigint | null; whitePlayer: string; blackPlayer: string }
 export type GameStatus = "playing" | { finished: { result: GameResult } }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
+export type LegacyPuzzleConversionInfo = { sourceSizeBytes: bigint; estimatedRequiredBytes: bigint; availableBytes: bigint; targetPath: string }
 export type MaiaConfig = { enginePath: string; weightsPath: string; options?: EngineOption[]; variety: MaiaVariety }
 export type MaiaVariety = "weak" | "normal" | "strong"
 export type MaiaWeights = { directory: string; levels: number[] }
@@ -667,6 +694,8 @@ export type ProgressEvent = { id: string; progress: number; finished: boolean }
 export type ProgressItem = { id: string; progress: number; finished: boolean }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
 export type PuzzleAttempt = { id: string; sourceType: string; database: string | null; puzzleId: number | null; rating: number | null; themes: string[]; playerColor: string | null; timestamp: string; result: string; timeSpentMs: number; hintsUsed: number; usedHelp: boolean; solutionShown: boolean; secondChance: boolean | null; mode: string; customFen: string | null; customMoves: string | null }
+export type PuzzleConversionProgress = { id: string; puzzlesConverted: bigint; puzzlesTotal: bigint; finished: boolean }
+export type PuzzleConversionSummary = { targetPath: string; puzzleCount: bigint; themeCount: bigint; puzzleThemeCount: bigint }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: bigint; path: string }
 export type PuzzleHistoryExport = { version: number; attempts: PuzzleAttempt[] }
 export type PuzzleLengthRanges = { shortMaxPlies: number; mediumMaxPlies: number }

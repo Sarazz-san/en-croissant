@@ -18,6 +18,7 @@ mod opening;
 mod pgn;
 mod progress;
 mod puzzle;
+mod puzzle_conversion;
 mod puzzle_history;
 mod sound;
 
@@ -59,6 +60,10 @@ use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
 use crate::puzzle::{
     delete_puzzle_database, get_puzzle, get_puzzle_by_id, get_puzzle_db_info,
     get_puzzle_length_ranges, get_puzzle_themes, get_themes_for_puzzle,
+};
+use crate::puzzle_conversion::{
+    cancel_legacy_puzzle_conversion, convert_legacy_puzzle_database,
+    get_legacy_puzzle_conversion_info, PuzzleConversionProgress,
 };
 use crate::puzzle_history::{
     add_puzzle_to_session, clear_puzzle_session, export_puzzle_history,
@@ -146,6 +151,9 @@ fn main() {
             get_puzzle,
             get_puzzle_by_id,
             get_puzzle_length_ranges,
+            get_legacy_puzzle_conversion_info,
+            convert_legacy_puzzle_database,
+            cancel_legacy_puzzle_conversion,
             load_puzzle_session,
             add_puzzle_to_session,
             select_puzzle_session_entry,
@@ -217,7 +225,8 @@ fn main() {
             GameMoveEvent,
             ClockUpdateEvent,
             GameOverEvent,
-            GameErrorEvent
+            GameErrorEvent,
+            PuzzleConversionProgress
         ));
 
     #[cfg(debug_assertions)]

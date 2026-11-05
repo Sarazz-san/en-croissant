@@ -39,7 +39,12 @@ import { useAtom, useSetAtom } from "jotai";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
-import { commands, type PuzzleDatabaseInfo } from "@/bindings";
+import {
+  commands,
+  events,
+  type PuzzleConversionSummary,
+  type PuzzleDatabaseInfo,
+} from "@/bindings";
 import {
   activeTabAtom,
   currentPuzzleAtom,
@@ -59,7 +64,7 @@ import {
   trackPuzzleTimeAtom,
 } from "@/state/atoms";
 import { positionFromFen } from "@/utils/chessops";
-import { formatThemeLabel, formatTime } from "@/utils/format";
+import { formatBytes, formatNumber, formatThemeLabel, formatTime } from "@/utils/format";
 import { currentSessionIndex, solverColorFromFen, toSessionPuzzle } from "@/utils/puzzleHistory";
 import { playPuzzleSolution } from "@/utils/puzzlePlayback";
 import { createPuzzleSelection, selectedPuzzleThemes } from "@/utils/puzzleSelection";
@@ -100,6 +105,19 @@ function Puzzles() {
 
   const [settingsOpened, setSettingsOpened] = useState(false);
   const [resetHistoryOpened, setResetHistoryOpened] = useState(false);
+
+  async function onLegacyDatabaseConverted(summary: PuzzleConversionSummary) {
+    const refreshed = await getPuzzleDatabases();
+    setPuzzleDbs(refreshed.databases);
+    setPuzzleDbErrors(refreshed.errors);
+    setSelectedDb(summary.targetPath);
+    notifications.show({
+      message: t("Puzzle.ConversionCompleted", {
+        count: Number(summary.puzzleCount),
+        path: summary.targetPath,
+      }),
+    });
+  }
 
   useEffect(() => {
     commands.loadPuzzleSession().then((result) => {
@@ -646,11 +664,14 @@ function Puzzles() {
                 )}
                 {puzzleDbErrors.map((error) => (
                   <Alert key={error.title} color="red" title={error.title}>
-                    {error.message.startsWith("LEGACY_PUZZLE_DATABASE|")
-                      ? t("Puzzle.LegacyDatabaseMoved", {
-                          path: error.message.split("|", 2)[1],
-                        })
-                      : error.message}
+                    {error.message.startsWith("LEGACY_PUZZLE_DATABASE|") ? (
+                      <LegacyPuzzleDatabaseConversion
+                        source={error.message.split("|", 2)[1]}
+                        onConverted={onLegacyDatabaseConverted}
+                      />
+                    ) : (
+                      error.message
+                    )}
                   </Alert>
                 ))}
               </Stack>
@@ -1047,6 +1068,138 @@ function Puzzles() {
         </Stack>
       </Portal>
     </>
+  );
+}
+
+function LegacyPuzzleDatabaseConversion({
+  source,
+  onConverted,
+}: {
+  source: string;
+  onConverted: (summary: PuzzleConversionSummary) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [info, setInfo] = useState<{
+    estimatedRequiredBytes: bigint;
+    targetPath: string;
+  } | null>(null);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [conversionId, setConversionId] = useState<string | null>(null);
+  const [puzzlesConverted, setPuzzlesConverted] = useState(0);
+  const [puzzlesTotal, setPuzzlesTotal] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    commands
+      .getLegacyPuzzleConversionInfo(source)
+      .then((result) => {
+        if (!active) return;
+        if (result.status === "error") {
+          setInfoError(t("Puzzle.ConversionFailed", { source, error: result.error }));
+          return;
+        }
+        setInfo({
+          estimatedRequiredBytes: result.data.estimatedRequiredBytes,
+          targetPath: result.data.targetPath,
+        });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setInfoError(
+          t("Puzzle.ConversionFailed", {
+            source,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [source, t]);
+
+  async function convert() {
+    const id = crypto.randomUUID();
+    setConversionId(id);
+    setPuzzlesConverted(0);
+    setPuzzlesTotal(0);
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await events.puzzleConversionProgress.listen(({ payload }) => {
+        if (payload.id !== id) return;
+        setPuzzlesConverted(Number(payload.puzzlesConverted));
+        setPuzzlesTotal(Number(payload.puzzlesTotal));
+      });
+      const result = await commands.convertLegacyPuzzleDatabase(source, id);
+      if (result.status === "error") {
+        throw new Error(
+          result.error === "Puzzle conversion was cancelled"
+            ? t("Puzzle.ConversionCancelled")
+            : result.error,
+        );
+      }
+      await onConverted(result.data);
+    } catch (error: unknown) {
+      notifications.show({
+        title: t("Common.Error"),
+        message: t("Puzzle.ConversionFailed", {
+          source,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        color: "red",
+      });
+    } finally {
+      unlisten?.();
+      setConversionId(null);
+    }
+  }
+
+  async function cancel() {
+    if (!conversionId) return;
+    const result = await commands.cancelLegacyPuzzleConversion(conversionId);
+    if (result.status === "error") {
+      notifications.show({
+        title: t("Common.Error"),
+        message: result.error,
+        color: "red",
+      });
+    }
+  }
+
+  return (
+    <Stack gap="xs">
+      <Text>{t("Puzzle.LegacyDatabaseMoved", { path: source })}</Text>
+      <Text size="sm">
+        {t("Puzzle.LegacyDatabaseConversionInfo", {
+          target: info?.targetPath ?? "",
+          required: info ? formatBytes(info.estimatedRequiredBytes) : t("Common.Loading"),
+        })}
+      </Text>
+      {infoError && (
+        <Text size="sm" c="red">
+          {infoError}
+        </Text>
+      )}
+      {conversionId ? (
+        <Group>
+          <Text size="sm">
+            {t("Puzzle.ConversionProgress", {
+              converted: formatNumber(puzzlesConverted),
+              total: formatNumber(puzzlesTotal),
+            })}
+          </Text>
+          <Button size="xs" variant="light" onClick={cancel}>
+            {t("Common.Cancel")}
+          </Button>
+        </Group>
+      ) : (
+        <Button size="xs" w="fit-content" disabled={!info} onClick={convert}>
+          {t("Puzzle.ConvertLegacyDatabase")}
+        </Button>
+      )}
+      <Text size="xs" c="dimmed">
+        {t("Puzzle.LegacyDatabaseSourcePreserved")}
+      </Text>
+    </Stack>
   );
 }
 

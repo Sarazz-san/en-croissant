@@ -72,6 +72,12 @@ pub enum Error {
     #[error("Unsupported puzzle history format version: {0}")]
     UnsupportedPuzzleHistoryVersion(u32),
 
+    #[error("Puzzle conversion failed: {0}")]
+    PuzzleConversion(String),
+
+    #[error("Puzzle conversion was cancelled")]
+    PuzzleConversionCancelled,
+
     #[error("Players aren't the same. They have played against each other")]
     NotDistinctPlayers,
 
