@@ -13,6 +13,7 @@ mod vision;
 
 mod fs;
 mod lexer;
+mod lichess_puzzles;
 mod oauth;
 mod opening;
 mod pgn;
@@ -53,6 +54,7 @@ use crate::game::{
 
 use crate::fs::set_file_as_executable;
 use crate::lexer::lex_pgn;
+use crate::lichess_puzzles::{cancel_login, get_account_status, revoke_token, start_login};
 use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
 use crate::puzzle::{
@@ -73,7 +75,6 @@ use crate::{
     },
 };
 use std::sync::atomic::AtomicBool;
-use tokio::sync::Semaphore;
 
 #[derive(Derivative)]
 #[derivative(Default)]
@@ -88,6 +89,7 @@ pub struct AppState {
     engine_processes: DashMap<(String, String), Arc<tokio::sync::Mutex<EngineProcess>>>,
     analysis_cancel_flags: DashMap<String, Arc<AtomicBool>>,
     auth: AuthState,
+    lichess: lichess_puzzles::LichessState,
     game_manager: GameManager,
     progress_state: ProgressStore,
 }
@@ -171,6 +173,10 @@ fn main() {
             db::collection::copy_collection,
             db::collection::delete_collection,
             authenticate,
+            start_login,
+            cancel_login,
+            get_account_status,
+            revoke_token,
             write_game,
             download_file,
             get_tournaments,

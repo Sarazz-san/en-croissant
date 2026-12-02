@@ -1,0 +1,92 @@
+mod auth;
+mod client;
+mod credentials;
+
+pub use auth::{cancel_login, start_login};
+pub use client::{get_account_status, revoke_token};
+
+use std::sync::Arc;
+
+use credentials::{CredentialStore, KeyringCredentialStore};
+use tokio::sync::{Mutex, Semaphore};
+
+pub(crate) const APP_CLIENT_ID: &str = "org.encroissant.app.lichess-puzzles";
+pub(crate) const CREDENTIAL_SERVICE: &str = "org.encroissant.app.lichess";
+pub(crate) const REQUEST_TIMEOUT_SECONDS: u64 = 20;
+
+pub struct LichessState {
+    pub(crate) credentials: Arc<dyn CredentialStore>,
+    pub(crate) request_gate: Arc<Semaphore>,
+    pub(crate) pending_login: Mutex<Option<auth::PendingLogin>>,
+}
+
+impl Default for LichessState {
+    fn default() -> Self {
+        Self {
+            credentials: Arc::new(KeyringCredentialStore),
+            request_gate: Arc::new(Semaphore::new(1)),
+            pending_login: Mutex::new(None),
+        }
+    }
+}
+
+#[cfg(test)]
+impl LichessState {
+    pub(crate) fn with_credentials(credentials: Arc<dyn CredentialStore>) -> Self {
+        Self {
+            credentials,
+            request_gate: Arc::new(Semaphore::new(1)),
+            pending_login: Mutex::new(None),
+        }
+    }
+}
+
+pub(crate) fn redact_sensitive(value: &str) -> String {
+    let mut redacted = value.to_string();
+    for key in [
+        "access_token",
+        "authorization",
+        "code_verifier",
+        "client_secret",
+        "state",
+        "code",
+    ] {
+        let lower = redacted.to_ascii_lowercase();
+        if let Some(start) = lower.find(key) {
+            let value_start = redacted[start..]
+                .find('=')
+                .map(|offset| start + offset + 1)
+                .or_else(|| redacted[start..].find(':').map(|offset| start + offset + 1));
+            if let Some(value_start) = value_start {
+                let value_end = redacted[value_start..]
+                    .find(['&', ',', ' ', '}'])
+                    .map(|offset| value_start + offset)
+                    .unwrap_or(redacted.len());
+                redacted.replace_range(value_start..value_end, "[REDACTED]");
+            }
+        }
+    }
+    redacted
+}
+
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+pub struct LichessAccountStatus {
+    pub connected: bool,
+    pub username: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_sensitive;
+
+    #[test]
+    fn never_exposes_authentication_secrets() {
+        let log = redact_sensitive(
+            "access_token=token-123 authorization=Bearer token-123 state=state-123 code_verifier=verifier-123",
+        );
+        assert!(!log.contains("token-123"));
+        assert!(!log.contains("state-123"));
+        assert!(!log.contains("verifier-123"));
+        assert!(log.matches("[REDACTED]").count() >= 3);
+    }
+}
