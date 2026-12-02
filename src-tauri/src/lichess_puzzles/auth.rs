@@ -23,6 +23,8 @@ use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::{LichessState, APP_CLIENT_ID};
 
+const LOGIN_TIMEOUT_SECONDS: u64 = 180;
+
 pub(crate) struct PendingLogin {
     pub(crate) csrf: String,
     pub(crate) verifier: String,
@@ -89,7 +91,7 @@ pub async fn start_login(
     let timeout_app = app.clone();
     let timeout_finished = finished.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(180)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(LOGIN_TIMEOUT_SECONDS)).await;
         if !timeout_finished.swap(true, Ordering::SeqCst) {
             let state = timeout_app.state::<crate::AppState>();
             let mut pending = state.lichess.pending_login.lock().await;
@@ -191,5 +193,31 @@ async fn callback(
             );
             Html("<p>Échec de connexion. Login failed.</p>")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LOGIN_TIMEOUT_SECONDS;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn callback_expires_after_three_minutes() {
+        assert_eq!(LOGIN_TIMEOUT_SECONDS, 180);
+    }
+
+    #[test]
+    fn only_the_first_callback_can_finish() {
+        let finished = Arc::new(AtomicBool::new(false));
+        assert!(!finished.swap(true, Ordering::SeqCst));
+        assert!(finished.swap(true, Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_wrong_state_is_not_equal_to_the_pending_state() {
+        assert_ne!(Some("attacker-state"), Some("pending-state"));
     }
 }

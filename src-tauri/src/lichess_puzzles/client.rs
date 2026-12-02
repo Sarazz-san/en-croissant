@@ -86,7 +86,7 @@ impl LichessClient {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct LichessAccount {
     pub username: String,
 }
@@ -149,12 +149,59 @@ pub async fn revoke_token(state: tauri::State<'_, crate::AppState>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::USER_AGENT;
+    use super::{LichessAccount, LichessClient, USER_AGENT};
+    use axum::{http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
 
     #[test]
     fn user_agent_is_identifiable_without_credentials() {
         assert!(USER_AGENT.contains("En Croissant"));
         assert!(USER_AGENT.contains("fork d'entraînement"));
         assert!(!USER_AGENT.contains("Bearer"));
+    }
+
+    async fn fake_server(status: StatusCode) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = Router::new().route(
+            "/api/account",
+            get(move || async move {
+                if status.is_success() {
+                    Json(serde_json::json!({ "username": "test-user" })).into_response()
+                } else {
+                    (status, "").into_response()
+                }
+            }),
+        );
+        let task = tokio::spawn(async move {
+            axum::Server::from_tcp(listener)
+                .unwrap()
+                .serve(router.into_make_service())
+                .await
+                .unwrap();
+        });
+        (format!("http://{address}"), task)
+    }
+
+    fn test_client(base_url: String) -> LichessClient {
+        let mut client = LichessClient::new(base_url, Arc::new(Semaphore::new(1))).unwrap();
+        client.retry_delay = Arc::new(|_| std::time::Duration::ZERO);
+        client
+    }
+
+    #[tokio::test]
+    async fn fake_server_covers_expired_rate_limited_and_server_error_responses() {
+        for (status, expected) in [
+            (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"),
+            (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
+            (StatusCode::INTERNAL_SERVER_ERROR, "HTTP_500"),
+        ] {
+            let (base_url, task) = fake_server(status).await;
+            let result: Result<LichessAccount, String> =
+                test_client(base_url).account("test-token").await;
+            assert_eq!(result.unwrap_err(), expected);
+            task.abort();
+        }
     }
 }

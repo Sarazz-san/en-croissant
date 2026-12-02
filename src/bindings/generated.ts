@@ -374,6 +374,14 @@ async revokeToken() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getDashboard(days: number) : Promise<Result<PuzzleDashboard, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_dashboard", { days }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async writeGame(filePath: string, n: number, pgn: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("write_game", { filePath, n, pgn }) };
@@ -609,7 +617,10 @@ export type PositionStats = { move: string; total: number; white: number; draw: 
 export type ProgressEvent = { id: string; progress: number; finished: boolean }
 export type ProgressItem = { id: string; progress: number; finished: boolean }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
+export type PuzzleDashboard = { days: number; global: PuzzlePerformance; themes: Partial<{ [key in string]: PuzzleThemeStats }> }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: bigint; path: string }
+export type PuzzlePerformance = { first_wins: number; nb: number; performance: number; puzzle_rating_avg: number; replay_wins: number }
+export type PuzzleThemeStats = { results: PuzzlePerformance; theme: string }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
 export type QueryResponse<T> = { data: T; count: number | null }
 export type Score = { value: ScoreValue; 

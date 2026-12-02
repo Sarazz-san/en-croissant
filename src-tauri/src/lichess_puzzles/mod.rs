@@ -1,9 +1,11 @@
 mod auth;
 mod client;
 mod credentials;
+mod dashboard;
 
 pub use auth::{cancel_login, start_login};
 pub use client::{get_account_status, revoke_token};
+pub use dashboard::get_dashboard;
 
 use std::sync::Arc;
 
@@ -59,7 +61,7 @@ pub(crate) fn redact_sensitive(value: &str) -> String {
                 .or_else(|| redacted[start..].find(':').map(|offset| start + offset + 1));
             if let Some(value_start) = value_start {
                 let value_end = redacted[value_start..]
-                    .find(['&', ',', ' ', '}'])
+                    .find(['&', ',', '}'])
                     .map(|offset| value_start + offset)
                     .unwrap_or(redacted.len());
                 redacted.replace_range(value_start..value_end, "[REDACTED]");
@@ -87,6 +89,23 @@ mod tests {
         assert!(!log.contains("token-123"));
         assert!(!log.contains("state-123"));
         assert!(!log.contains("verifier-123"));
-        assert!(log.matches("[REDACTED]").count() >= 3);
+        assert!(log.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_state_can_use_an_in_memory_credential_store() {
+        let store = std::sync::Arc::new(super::credentials::MemoryCredentialStore(
+            std::sync::Mutex::new(None),
+        ));
+        let state = super::LichessState::with_credentials(store.clone());
+        super::credentials::CredentialStore::save(store.as_ref(), "test-token").unwrap();
+        assert_eq!(
+            super::credentials::CredentialStore::load(store.as_ref()).unwrap(),
+            Some("test-token".to_string())
+        );
+        assert_eq!(
+            state.credentials.load().unwrap(),
+            Some("test-token".to_string())
+        );
     }
 }

@@ -54,6 +54,7 @@ use crate::game::{
 
 use crate::fs::set_file_as_executable;
 use crate::lexer::lex_pgn;
+use crate::lichess_puzzles::get_dashboard;
 use crate::lichess_puzzles::{cancel_login, get_account_status, revoke_token, start_login};
 use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
@@ -177,6 +178,7 @@ fn main() {
             cancel_login,
             get_account_status,
             revoke_token,
+            get_dashboard,
             write_game,
             download_file,
             get_tournaments,
