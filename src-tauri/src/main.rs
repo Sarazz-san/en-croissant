@@ -63,7 +63,8 @@ use crate::puzzle::{
 };
 use crate::puzzle_conversion::{
     cancel_legacy_puzzle_conversion, convert_legacy_puzzle_database,
-    get_legacy_puzzle_conversion_info, PuzzleConversionProgress,
+    delete_converted_legacy_puzzle_database, get_legacy_puzzle_conversion_info,
+    get_legacy_puzzle_databases, PuzzleConversionProgress,
 };
 use crate::puzzle_history::{
     add_puzzle_to_session, clear_puzzle_session, export_puzzle_history,
@@ -152,8 +153,10 @@ fn main() {
             get_puzzle_by_id,
             get_puzzle_length_ranges,
             get_legacy_puzzle_conversion_info,
+            get_legacy_puzzle_databases,
             convert_legacy_puzzle_database,
             cancel_legacy_puzzle_conversion,
+            delete_converted_legacy_puzzle_database,
             load_puzzle_session,
             add_puzzle_to_session,
             select_puzzle_session_entry,
