@@ -386,7 +386,7 @@ function TabSwitch({
               onChange={handleLayoutChange}
               resize={{ minimumPaneSizePercentage: 0 }}
             />
-            <Puzzles />
+            <Puzzles id={tab.value} />
           </TreeStateProvider>
         ))
         .exhaustive()}

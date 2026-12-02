@@ -43,9 +43,6 @@ pub enum Error {
     Duckdb(Box<duckdb::Error>),
 
     #[error(transparent)]
-    Sqlite(Box<rusqlite::Error>),
-
-    #[error(transparent)]
     R2d2(Box<r2d2::Error>),
 
     #[error(transparent)]
@@ -68,15 +65,6 @@ pub enum Error {
 
     #[error("No puzzles")]
     NoPuzzles,
-
-    #[error("Unsupported puzzle history format version: {0}")]
-    UnsupportedPuzzleHistoryVersion(u32),
-
-    #[error("Puzzle conversion failed: {0}")]
-    PuzzleConversion(String),
-
-    #[error("Puzzle conversion was cancelled")]
-    PuzzleConversionCancelled,
 
     #[error("Players aren't the same. They have played against each other")]
     NotDistinctPlayers,
@@ -184,12 +172,6 @@ impl From<shakmaty::san::SanError> for Error {
 impl From<duckdb::Error> for Error {
     fn from(value: duckdb::Error) -> Self {
         Self::Duckdb(Box::new(value))
-    }
-}
-
-impl From<rusqlite::Error> for Error {
-    fn from(value: rusqlite::Error) -> Self {
-        Self::Sqlite(Box::new(value))
     }
 }
 

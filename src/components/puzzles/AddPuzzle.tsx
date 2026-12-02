@@ -8,7 +8,7 @@ import { commands, type PuzzleDatabaseInfo } from "@/bindings";
 import { getDefaultPuzzleDatabases } from "@/utils/db";
 import { getPuzzlesDir } from "@/utils/directories";
 import { formatBytes, formatNumber } from "@/utils/format";
-import { getPuzzleDatabases, type PuzzleDatabaseLoadError } from "@/utils/puzzles";
+import { getPuzzleDatabases } from "@/utils/puzzles";
 import ProgressButton from "../common/ProgressButton";
 
 function AddPuzzle({
@@ -16,13 +16,11 @@ function AddPuzzle({
   opened,
   setOpened,
   setPuzzleDbs,
-  setPuzzleDbErrors,
 }: {
   puzzleDbs: PuzzleDatabaseInfo[];
   opened: boolean;
   setOpened: (opened: boolean) => void;
   setPuzzleDbs: Dispatch<SetStateAction<PuzzleDatabaseInfo[]>>;
-  setPuzzleDbErrors: Dispatch<SetStateAction<PuzzleDatabaseLoadError[]>>;
 }) {
   const { t } = useTranslation();
   const { data: dbs, error } = useSWRImmutable(
@@ -40,7 +38,6 @@ function AddPuzzle({
               databaseId={i}
               key={i}
               setPuzzleDbs={setPuzzleDbs}
-              setPuzzleDbErrors={setPuzzleDbErrors}
               initInstalled={puzzleDbs.some(
                 (e) => e.title.replace(/\.(duckdb|db3)$/i, "") === db.title,
               )}
@@ -62,13 +59,11 @@ function PuzzleDbCard({
   puzzleDb,
   databaseId,
   initInstalled,
-  setPuzzleDbErrors,
 }: {
   setPuzzleDbs: Dispatch<SetStateAction<PuzzleDatabaseInfo[]>>;
   puzzleDb: PuzzleDatabaseInfo & { downloadLink: string };
   databaseId: number;
   initInstalled: boolean;
-  setPuzzleDbErrors: Dispatch<SetStateAction<PuzzleDatabaseLoadError[]>>;
 }) {
   const { t } = useTranslation();
   const [inProgress, setInProgress] = useState<boolean>(false);
@@ -78,9 +73,7 @@ function PuzzleDbCard({
     const puzzlesDir = await getPuzzlesDir();
     const path = await resolve(puzzlesDir, `${name}.duckdb`);
     await commands.downloadFile(`puzzle_db_${id}`, url, path, null, null, null);
-    const result = await getPuzzleDatabases();
-    setPuzzleDbs(result.databases);
-    setPuzzleDbErrors(result.errors);
+    setPuzzleDbs(await getPuzzleDatabases());
   }
 
   return (

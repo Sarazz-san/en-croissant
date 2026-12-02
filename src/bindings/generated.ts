@@ -80,121 +80,9 @@ async getEngineLogs(engine: string, tab: string) : Promise<Result<EngineLog[], s
 async memorySize() : Promise<number> {
     return await TAURI_INVOKE("memory_size");
 },
-async getPuzzle(file: string, minRating: number, maxRating: number, filters: PuzzleSelection) : Promise<Result<Puzzle, string>> {
+async getPuzzle(file: string, minRating: number, maxRating: number, theme: string | null) : Promise<Result<Puzzle, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_puzzle", { file, minRating, maxRating, filters }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getPuzzleById(file: string, puzzleId: number) : Promise<Result<Puzzle, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_puzzle_by_id", { file, puzzleId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getPuzzleLengthRanges(file: string) : Promise<Result<PuzzleLengthRanges, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_puzzle_length_ranges", { file }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getLegacyPuzzleConversionInfo(source: string) : Promise<Result<LegacyPuzzleConversionInfo, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_legacy_puzzle_conversion_info", { source }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async convertLegacyPuzzleDatabase(source: string, conversionId: string) : Promise<Result<PuzzleConversionSummary, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("convert_legacy_puzzle_database", { source, conversionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async cancelLegacyPuzzleConversion(conversionId: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_legacy_puzzle_conversion", { conversionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadPuzzleSession() : Promise<Result<PuzzleSessionState, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_puzzle_session") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async addPuzzleToSession(entry: NewPuzzleSessionEntry) : Promise<Result<PuzzleSessionState, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("add_puzzle_to_session", { entry }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async selectPuzzleSessionEntry(position: number) : Promise<Result<PuzzleSessionState, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("select_puzzle_session_entry", { position }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async updatePuzzleSessionProgress(sessionEntryId: string, timeSpentMs: number, hintsUsed: number) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_puzzle_session_progress", { sessionEntryId, timeSpentMs, hintsUsed }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async finishPuzzleSessionEntry(input: FinishPuzzleInput) : Promise<Result<PuzzleSessionState, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("finish_puzzle_session_entry", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async clearPuzzleSession() : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("clear_puzzle_session") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async exportPuzzleHistory() : Promise<Result<PuzzleHistoryExport, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("export_puzzle_history") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async importPuzzleHistory(history: PuzzleHistoryExport) : Promise<Result<number, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("import_puzzle_history", { history }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async resetPuzzleHistory() : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("reset_puzzle_history") };
+    return { status: "ok", data: await TAURI_INVOKE("get_puzzle", { file, minRating, maxRating, theme }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -624,8 +512,7 @@ databaseProgress: DatabaseProgress,
 gameErrorEvent: GameErrorEvent,
 gameMoveEvent: GameMoveEvent,
 gameOverEvent: GameOverEvent,
-progressEvent: ProgressEvent,
-puzzleConversionProgress: PuzzleConversionProgress
+progressEvent: ProgressEvent
 }>({
 bestMovesPayload: "best-moves-payload",
 clockUpdateEvent: "clock-update-event",
@@ -633,8 +520,7 @@ databaseProgress: "database-progress",
 gameErrorEvent: "game-error-event",
 gameMoveEvent: "game-move-event",
 gameOverEvent: "game-over-event",
-progressEvent: "progress-event",
-puzzleConversionProgress: "puzzle-conversion-progress"
+progressEvent: "progress-event"
 })
 
 /** user-defined constants **/
@@ -656,7 +542,6 @@ export type EngineOption = { name: string; value: string }
 export type EngineOptions = { fen: string; moves: string[]; extraOptions: EngineOption[] }
 export type Event = { name: string | null; games_count: number }
 export type FileMetadata = { last_modified: number }
-export type FinishPuzzleInput = { sessionEntryId: string; result: string; timeSpentMs: number; hintsUsed: number; solutionShown: boolean; timestamp: string }
 export type GameConfig = { white: PlayerConfig; black: PlayerConfig; whiteTimeControl: TimeControl | null; blackTimeControl: TimeControl | null; initialFen: string | null; initialMoves?: string[]; openingCatalogId?: string | null; openingBook: OpeningBookConfig | null }
 export type GameEndReason = "checkmate" | "timeout" | "resignation" | "abandonment"
 export type GameErrorEvent = { gameId: string; message: string }
@@ -670,12 +555,10 @@ export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "averageElo" | 
 export type GameState = { gameId: string; status: GameStatus; initialFen: string; moves: GameMove[]; currentFen: string; ply: number; turn: string; whiteTime: bigint | null; blackTime: bigint | null; whitePlayer: string; blackPlayer: string }
 export type GameStatus = "playing" | { finished: { result: GameResult } }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
-export type LegacyPuzzleConversionInfo = { sourceSizeBytes: bigint; estimatedRequiredBytes: bigint; availableBytes: bigint; targetPath: string }
 export type MaiaConfig = { enginePath: string; weightsPath: string; options?: EngineOption[]; variety: MaiaVariety }
 export type MaiaVariety = "weak" | "normal" | "strong"
 export type MaiaWeights = { directory: string; levels: number[] }
 export type MoveAnalysis = { best: BestMoves[]; novelty: boolean; is_sacrifice: boolean }
-export type NewPuzzleSessionEntry = { id: string; database: string; puzzleId: number; rating: number; themes: string[]; playerColor: string }
 export type NormalizedGame = { id: number; fen: string; event: string; site: string; date?: string | null; time?: string | null; round?: string | null; white: string; white_elo?: number | null; black: string; black_elo?: number | null; result: Outcome; ply_count?: number | null; moves: string; time_control?: string | null; other?: Partial<{ [key in string]: string }> | null }
 export type OpeningBookConfig = { path: string; maxPly?: bigint }
 export type OpeningCatalogEntry = { id: string; eco: string; name: string; moves: string[]; finalFen: string; family: string; variant: string | null }
@@ -693,15 +576,7 @@ export type PositionStats = { move: string; total: number; white: number; draw: 
 export type ProgressEvent = { id: string; progress: number; finished: boolean }
 export type ProgressItem = { id: string; progress: number; finished: boolean }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
-export type PuzzleAttempt = { id: string; sourceType: string; database: string | null; puzzleId: number | null; rating: number | null; themes: string[]; playerColor: string | null; timestamp: string; result: string; timeSpentMs: number; hintsUsed: number; usedHelp: boolean; solutionShown: boolean; secondChance: boolean | null; mode: string; customFen: string | null; customMoves: string | null }
-export type PuzzleConversionProgress = { id: string; puzzlesConverted: bigint; puzzlesTotal: bigint; finished: boolean }
-export type PuzzleConversionSummary = { targetPath: string; puzzleCount: bigint; themeCount: bigint; puzzleThemeCount: bigint }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: bigint; path: string }
-export type PuzzleHistoryExport = { version: number; attempts: PuzzleAttempt[] }
-export type PuzzleLengthRanges = { shortMaxPlies: number; mediumMaxPlies: number }
-export type PuzzleSelection = { themes: string[]; matchAllThemes: boolean; minPopularity: number; solutionLength: string | null; shortMaxPlies: number; mediumMaxPlies: number; color: string }
-export type PuzzleSessionEntry = { position: number; id: string; database: string; puzzleId: number; rating: number; themes: string[]; playerColor: string; completion: string; timeSpentMs: number; hintsUsed: number; solutionShown: boolean }
-export type PuzzleSessionState = { entries: PuzzleSessionEntry[]; currentPosition: number | null; warning: string | null }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
 export type QueryResponse<T> = { data: T; count: number | null }
 export type Score = { value: ScoreValue; 
