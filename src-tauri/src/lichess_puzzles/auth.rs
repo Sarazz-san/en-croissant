@@ -13,8 +13,10 @@ use axum::{
     Router,
 };
 use oauth2::{
-    basic::BasicClient, reqwest::async_http_client, AuthUrl, AuthorizationCode, ClientId,
-    CsrfToken, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse, TokenUrl,
+    basic::BasicClient,
+    reqwest::{redirect, Client as HttpClient},
+    AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge, PkceCodeVerifier,
+    RedirectUrl, Scope, TokenResponse, TokenUrl,
 };
 use serde::Deserialize;
 use tauri::Manager;
@@ -28,7 +30,7 @@ const LOGIN_TIMEOUT_SECONDS: u64 = 180;
 pub(crate) struct PendingLogin {
     pub(crate) csrf: String,
     pub(crate) verifier: String,
-    pub(crate) client: BasicClient,
+    pub(crate) redirect: String,
     pub(crate) cancel: Option<oneshot::Sender<()>>,
     pub(crate) task: JoinHandle<()>,
     pub(crate) finished: Arc<AtomicBool>,
@@ -55,16 +57,16 @@ pub async fn start_login(
         .map_err(|error| error.to_string())?;
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     let redirect = format!("http://{address}/callback");
-    let client = BasicClient::new(
-        ClientId::new(APP_CLIENT_ID.to_string()),
-        None,
-        AuthUrl::new("https://lichess.org/oauth".to_string()).map_err(|error| error.to_string())?,
-        Some(
+    let client = BasicClient::new(ClientId::new(APP_CLIENT_ID.to_string()))
+        .set_auth_uri(
+            AuthUrl::new("https://lichess.org/oauth".to_string())
+                .map_err(|error| error.to_string())?,
+        )
+        .set_token_uri(
             TokenUrl::new("https://lichess.org/api/token".to_string())
                 .map_err(|error| error.to_string())?,
-        ),
-    )
-    .set_redirect_uri(RedirectUrl::new(redirect).map_err(|error| error.to_string())?);
+        )
+        .set_redirect_uri(RedirectUrl::new(redirect.clone()).map_err(|error| error.to_string())?);
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let csrf = CsrfToken::new_random();
     let (url, _) = client
@@ -113,7 +115,7 @@ pub async fn start_login(
         *pending = Some(PendingLogin {
             csrf: csrf.secret().to_string(),
             verifier: verifier.secret().to_string(),
-            client,
+            redirect,
             cancel: Some(cancel),
             task,
             finished,
@@ -163,11 +165,35 @@ async fn callback(
         let _ = query.error;
         return Html("<p>Connexion refusée. Login denied.</p>");
     };
-    let token = pending
-        .client
+    let client = BasicClient::new(ClientId::new(APP_CLIENT_ID.to_string()))
+        .set_auth_uri(
+            AuthUrl::new("https://lichess.org/oauth".to_string())
+                .expect("the static Lichess authorization URL is valid"),
+        )
+        .set_token_uri(
+            TokenUrl::new("https://lichess.org/api/token".to_string())
+                .expect("the static Lichess token URL is valid"),
+        )
+        .set_redirect_uri(
+            RedirectUrl::new(pending.redirect).expect("the local OAuth redirect URL is valid"),
+        );
+    let http_client = match HttpClient::builder()
+        .redirect(redirect::Policy::none())
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            log::error!(
+                "Lichess authorization HTTP client failed: {}",
+                super::redact_sensitive(&error.to_string())
+            );
+            return Html("<p>Échec de connexion. Login failed.</p>");
+        }
+    };
+    let token = client
         .exchange_code(AuthorizationCode::new(code))
         .set_pkce_verifier(PkceCodeVerifier::new(pending.verifier))
-        .request_async(async_http_client)
+        .request_async(&http_client)
         .await;
     match token {
         Ok(token) => {

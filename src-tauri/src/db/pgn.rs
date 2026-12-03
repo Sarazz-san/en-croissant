@@ -360,6 +360,11 @@ impl<'a> Visitor for PgnProcessor<'a> {
     fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
         match GameInProcessing::new(tags, self.level) {
             Ok(game) => ControlFlow::Continue(game),
+            // e.g. a custom or odds start position: skip the game, not the import
+            Err(error) if self.continue_on_invalid_move => {
+                eprintln!("{error}");
+                ControlFlow::Break(Ok(()))
+            }
             Err(error) => ControlFlow::Break(Err(invalid_pgn(error))),
         }
     }
@@ -461,13 +466,22 @@ impl<'a> Visitor for PgnProcessor<'a> {
     }
 }
 
+/// Parses a rating tag, normalizing every unusable value to the "unrated" sentinel `0`.
+fn parse_rating(value: RawTag<'_>) -> i16 {
+    value
+        .decode_utf8_lossy()
+        .trim()
+        .parse::<i16>()
+        .map_or(0, |rating| rating.max(0))
+}
+
 fn apply_tag(tags: &mut Headers, key: &[u8], value: RawTag<'_>) {
     match key {
         b"White" => tags.white = Some(value.decode_utf8_lossy().into_owned()),
         b"Black" => tags.black = Some(value.decode_utf8_lossy().into_owned()),
         b"Round" => tags.round = Some(value.decode_utf8_lossy().into_owned()),
-        b"WhiteElo" => tags.white_rating = value.decode_utf8_lossy().parse().ok(),
-        b"BlackElo" => tags.black_rating = value.decode_utf8_lossy().parse().ok(),
+        b"WhiteElo" => tags.white_rating = Some(parse_rating(value)),
+        b"BlackElo" => tags.black_rating = Some(parse_rating(value)),
         b"Result" => tags.result = Some(value.decode_utf8_lossy().into_owned()),
         b"TimeControl" => tags.time_control = Some(value.decode_utf8_lossy().into_owned()),
         b"Site" => tags.site = Some(value.decode_utf8_lossy().into_owned()),
@@ -532,7 +546,7 @@ fn build_utc_timestamp(date: Option<&str>, time: Option<&str>) -> Option<i64> {
 }
 
 fn parse_pgn_datetime(date: &str, time: Option<&str>) -> Option<chrono::NaiveDateTime> {
-    let (year, month, day) = split_three(date, '.')?;
+    let (year, month, day) = split_three(date, '.').or_else(|| split_three(date, '-'))?;
     let year = parse_component(year, None)? as i32;
     let month = parse_component(month, Some(1))?;
     let day = parse_component(day, Some(1))?;
@@ -572,4 +586,69 @@ fn parse_component(component: &str, unknown_default: Option<u32>) -> Option<u32>
         .chars()
         .all(|ch| ch.is_ascii_digit())
         .then(|| component.parse().ok())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ratings(pgn: &str) -> (Option<i16>, Option<i16>) {
+        let game = parse_single_game(pgn).expect("PGN should parse");
+        (game.headers.white_rating, game.headers.black_rating)
+    }
+
+    fn ratings_for(value: &str) -> (Option<i16>, Option<i16>) {
+        let pgn = format!("[WhiteElo \"{value}\"]\n[BlackElo \"{value}\"]\n\n1. e4 *");
+        ratings(&pgn)
+    }
+
+    #[test]
+    fn unusable_rating_tags_become_unrated() {
+        for value in [
+            "?", "??", "-", "0", "0000", "", "N/A", "unrated", "invalid", "-5", "999999",
+        ] {
+            assert_eq!(
+                ratings_for(value),
+                (Some(0), Some(0)),
+                "rating value {value:?} should normalize to unrated"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_rating_tags_are_trimmed_and_parsed() {
+        for (value, expected) in [
+            ("2100", 2100),
+            ("02300", 2300),
+            ("+2100", 2100),
+            (" 2100 ", 2100),
+        ] {
+            assert_eq!(
+                ratings_for(value),
+                (Some(expected), Some(expected)),
+                "rating value {value:?} should parse as {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn absent_rating_tags_stay_unknown() {
+        assert_eq!(ratings("1. e4 *"), (None, None));
+    }
+
+    #[test]
+    fn import_skips_game_with_invalid_start_position() {
+        let db = duckdb::Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("init-database.sql")).unwrap();
+        let appender = db
+            .appender_with_columns("games", super::super::GAME_COLUMNS)
+            .unwrap();
+        let mut processor = PgnProcessor::new(appender, CompressionLevel::Low, true, None);
+        let pgn = "[White \"A\"]\n\n1. e4 e5 1-0\n\n\
+            [SetUp \"1\"]\n[FEN \"rnbqkbnr/pppppppp/8/8/8/8/QQQQQQQQ/QQQQKQQQ w kq - 0 1\"]\n\n1. Qxb7 1-0\n\n\
+            [White \"B\"]\n\n1. d4 d5 0-1\n";
+        let mut reader = Reader::new(pgn.as_bytes());
+        assert_eq!(processor.read_batch(&mut reader).unwrap(), 3);
+        assert_eq!(processor.count(), 2);
+    }
 }
