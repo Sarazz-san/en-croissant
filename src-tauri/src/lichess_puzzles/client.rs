@@ -10,7 +10,7 @@ const DEFAULT_BASE_URL: &str = "https://lichess.org";
 pub(crate) const USER_AGENT: &str = concat!(
     "En Croissant/",
     env!("CARGO_PKG_VERSION"),
-    " (fork d'entraînement; https://github.com/franciscoBSalgueiro/en-croissant)"
+    " (fork d'entrainement; https://github.com/franciscoBSalgueiro/en-croissant)"
 );
 
 #[derive(Clone)]
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn user_agent_is_identifiable_without_credentials() {
         assert!(USER_AGENT.contains("En Croissant"));
-        assert!(USER_AGENT.contains("fork d'entraînement"));
+        assert!(USER_AGENT.contains("fork d'entrainement"));
         assert!(!USER_AGENT.contains("Bearer"));
     }
 
@@ -170,7 +170,7 @@ mod tests {
                 if status.is_success() {
                     Json(serde_json::json!({ "username": "test-user" })).into_response()
                 } else {
-                    (status, "").into_response()
+                    status.into_response()
                 }
             }),
         );
