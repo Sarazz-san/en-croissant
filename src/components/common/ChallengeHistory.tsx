@@ -8,6 +8,7 @@ import type { Completion } from "@/utils/puzzles";
 type Challenge = {
   completion: Completion;
   label?: string;
+  helped?: boolean;
 };
 
 function ChallengeHistory({
@@ -25,6 +26,24 @@ function ChallengeHistory({
     <Group>
       {challenges.map((p, i) => {
         const isCurrent = i === current;
+        if (p.helped) {
+          return (
+            <Stack key={i} gap={0}>
+              <ActionIcon
+                onClick={() => select(i)}
+                variant="light"
+                color="blue"
+                title={p.label}
+                style={{ border: isCurrent ? "2px solid blue" : "none" }}
+              >
+                <IconDots color="blue" />
+              </ActionIcon>
+              <Text ta="center" fz="xs" c="blue">
+                {p.label}
+              </Text>
+            </Stack>
+          );
+        }
         return match(p.completion)
           .with("correct", () => (
             <Stack key={i} gap={0}>

@@ -206,6 +206,10 @@ function Puzzles({ id }: { id: string }) {
   async function changeCompletion(completion: Completion) {
     const timeSpent = timerStart !== null ? Date.now() - timerStart : 0;
     const puzzle = puzzles[currentPuzzle];
+    if (source === "lichess" && lichess.isHelped(puzzle?.id)) {
+      setTimerStart(null);
+      return;
+    }
     setPuzzles((puzzles) => {
       puzzles[currentPuzzle].completion = completion;
       puzzles[currentPuzzle].timeSpent = timeSpent;
@@ -414,7 +418,6 @@ function Puzzles({ id }: { id: string }) {
                   {source === "lichess" && (
                     <LichessPuzzleControls
                       id={id}
-                      onHelpUsed={lichess.markHelped}
                       onAngleChange={lichess.setAngle}
                       onDifficultyChange={lichess.setDifficulty}
                     />
@@ -653,6 +656,7 @@ function Puzzles({ id }: { id: string }) {
               variant="light"
               fullWidth
               onClick={async () => {
+                if (source === "lichess") lichess.markHelped();
                 solutionAbortRef.current?.abort();
                 setIsPlayingSolution(false);
                 const abortController = new AbortController();
@@ -691,7 +695,6 @@ function Puzzles({ id }: { id: string }) {
                   // First click: Add circle
                   setShapes([...currentShapes, { orig: from, dest: undefined, brush: "green" }]);
                 }
-                if (source === "lichess") lichess.markHelped();
               }}
               disabled={
                 puzzles.length === 0 || currentlyOnLastMoveOrNoLastMove() || isPlayingSolution
@@ -739,7 +742,11 @@ function Puzzles({ id }: { id: string }) {
               <ChallengeHistory
                 challenges={puzzles.map((p) => ({
                   ...p,
-                  label: p.rating?.toString() ?? "-",
+                  helped: source === "lichess" && lichess.isHelped(p.id),
+                  label:
+                    source === "lichess" && lichess.isHelped(p.id)
+                      ? t("Puzzle.Lichess.Helped")
+                      : p.rating?.toString() ?? "-",
                 }))}
                 current={currentPuzzle}
                 select={(i) => {

@@ -9,12 +9,10 @@ import { puzzleSourceFamily } from "./puzzleSource";
 
 export default function LichessPuzzleControls({
   id,
-  onHelpUsed,
   onAngleChange,
   onDifficultyChange,
 }: {
   id: string;
-  onHelpUsed: () => void;
   onAngleChange: (angle: string) => void;
   onDifficultyChange: (difficulty: string) => void;
 }) {
@@ -101,9 +99,6 @@ export default function LichessPuzzleControls({
         />
       </Group>
       <Group>
-        <Button variant="subtle" onClick={onHelpUsed}>
-          {t("Puzzle.Lichess.MarkHelp")}
-        </Button>
         <Button
           leftSection={<IconExternalLink size="1rem" />}
           variant="subtle"
