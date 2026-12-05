@@ -18,7 +18,7 @@ import { unwrap } from "@/utils/unwrap";
 import BoardAnalysis from "../boards/BoardAnalysis";
 import BoardGame from "../boards/BoardGame";
 import { TreeStateProvider } from "../common/TreeStateContext";
-import PuzzlesHub from "../lichessPuzzles/PuzzlesHub";
+import Puzzles from "../puzzles/Puzzles";
 import { BoardTab } from "./BoardTab";
 import ConfirmChangesModal from "./ConfirmChangesModal";
 import NewTabHome from "./NewTabHome";
@@ -387,7 +387,7 @@ function TabSwitch({ tab }: { tab: Tab }) {
               onChange={handleLayoutChange}
               resize={{ minimumPaneSizePercentage: 0 }}
             />
-            <PuzzlesHub id={tab.value} />
+            <Puzzles id={tab.value} />
           </TreeStateProvider>
         ))
         .exhaustive()}

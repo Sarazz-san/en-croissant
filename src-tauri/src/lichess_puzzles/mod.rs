@@ -1,11 +1,11 @@
 mod auth;
 mod client;
 mod credentials;
-mod dashboard;
+mod puzzle_api;
 
 pub use auth::{cancel_login, start_login};
 pub use client::{get_account_status, revoke_token};
-pub use dashboard::get_dashboard;
+pub use puzzle_api::{get_next_puzzle, submit_puzzle_result};
 
 use std::sync::Arc;
 
