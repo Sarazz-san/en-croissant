@@ -94,6 +94,30 @@ export default function LichessPuzzleControls({
     );
   }
 
+  const angleCategoryLabels: Record<PuzzleAngleCategory, string> = {
+    recommended: t("Puzzle.Lichess.AngleCategory.recommended"),
+    phases: t("Puzzle.Lichess.AngleCategory.phases"),
+    motifs: t("Puzzle.Lichess.AngleCategory.motifs"),
+    advantage: t("Puzzle.Lichess.AngleCategory.advantage"),
+    mate: t("Puzzle.Lichess.AngleCategory.mate"),
+    special: t("Puzzle.Lichess.AngleCategory.special"),
+    goals: t("Puzzle.Lichess.AngleCategory.goals"),
+    length: t("Puzzle.Lichess.AngleCategory.length"),
+    origin: t("Puzzle.Lichess.AngleCategory.origin"),
+    openings: t("Puzzle.Lichess.AngleCategory.openings"),
+  };
+  const difficultyOptions = [
+    { value: "easiest", label: t("Puzzle.Lichess.Difficulty.Easiest") },
+    { value: "easier", label: t("Puzzle.Lichess.Difficulty.Easier") },
+    { value: "normal", label: t("Puzzle.Lichess.Difficulty.Normal") },
+    { value: "harder", label: t("Puzzle.Lichess.Difficulty.Harder") },
+    { value: "hardest", label: t("Puzzle.Lichess.Difficulty.Hardest") },
+  ];
+  const specialAngleLabels: Record<string, string> = {
+    mix: t("Puzzle.Lichess.Angle.Mix"),
+    healthyMix: t("Puzzle.Lichess.Angle.HealthyMix"),
+    opening: t("Puzzle.Lichess.Angle.Opening"),
+  };
   const angleGroups = (
     [
       "recommended",
@@ -108,10 +132,10 @@ export default function LichessPuzzleControls({
       "openings",
     ] as PuzzleAngleCategory[]
   ).map((category) => ({
-    group: t(`Puzzle.Lichess.AngleCategory.${category}`),
+    group: angleCategoryLabels[category],
     items: lichessPuzzleAngles
       .filter((item) => item.category === category)
-      .map((item) => ({ value: item.value, label: item.label })),
+      .map((item) => ({ value: item.value, label: specialAngleLabels[item.value] ?? item.label })),
   }));
   const safeAngle = findPuzzleAngle(angle)?.value ?? "mix";
 
@@ -129,7 +153,7 @@ export default function LichessPuzzleControls({
         <Select
           label={t("Puzzle.Lichess.Difficulty")}
           value={difficulty}
-          data={["easiest", "easier", "normal", "harder", "hardest"]}
+          data={difficultyOptions}
           onChange={(value) => onDifficultyChange(value ?? "normal")}
         />
         <Select

@@ -392,15 +392,17 @@ function Puzzles({ id }: { id: string }) {
               }}
             />
             <Group gap="xs">
-              <Tooltip label="Delete database">
-                <ActionIcon
-                  color="red"
-                  disabled={source !== "local" || !selectedDb}
-                  onClick={() => setDeleteModalOpened(true)}
-                >
-                  <IconTrash size={20} />
-                </ActionIcon>
-              </Tooltip>
+              {source === "local" && (
+                <Tooltip label="Delete database">
+                  <ActionIcon
+                    color="red"
+                    disabled={!selectedDb}
+                    onClick={() => setDeleteModalOpened(true)}
+                  >
+                    <IconTrash size={20} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
               <Tooltip label={t("SideBar.Settings")}>
                 <ActionIcon onClick={() => setSettingsOpened((o) => !o)}>
                   <IconSettings size={20} />
@@ -517,7 +519,7 @@ function Puzzles({ id }: { id: string }) {
               </Text>
               <Text fw={700} size="lg">
                 {source === "lichess" && lichess.rating !== null
-                  ? lichess.rating
+                  ? Math.round(lichess.rating)
                   : isPuzzleIncomplete && hideRating && puzzles[currentPuzzle]?.rating
                     ? "?"
                     : puzzles[currentPuzzle]?.rating || "-"}

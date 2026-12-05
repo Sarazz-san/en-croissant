@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Stack, Text } from "@mantine/core";
+import { ActionIcon, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { IconCheck, IconDots, IconX } from "@tabler/icons-react";
 import { useAtomValue } from "jotai";
 import { match } from "ts-pattern";
@@ -29,18 +29,17 @@ function ChallengeHistory({
         if (p.helped) {
           return (
             <Stack key={i} gap={0}>
-              <ActionIcon
-                onClick={() => select(i)}
-                variant="light"
-                color="blue"
-                title={p.label}
-                style={{ border: isCurrent ? "2px solid blue" : "none" }}
-              >
-                <IconDots color="blue" />
-              </ActionIcon>
-              <Text ta="center" fz="xs" c="blue">
-                {p.label}
-              </Text>
+              <Tooltip label={p.label} withArrow>
+                <ActionIcon
+                  onClick={() => select(i)}
+                  variant="light"
+                  color="blue"
+                  aria-label={p.label}
+                  style={{ border: isCurrent ? "2px solid blue" : "none" }}
+                >
+                  <IconDots color="blue" />
+                </ActionIcon>
+              </Tooltip>
             </Stack>
           );
         }

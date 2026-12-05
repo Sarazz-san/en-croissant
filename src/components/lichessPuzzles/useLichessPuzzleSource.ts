@@ -32,7 +32,11 @@ export function normalizeLichessColor(color: string | null): "white" | "black" |
     return color === "white" || color === "black" ? color : null;
 }
 
-export function makeLichessAttemptKey(source: "local" | "lichess", index: number, puzzleId: string): string {
+export function makeLichessAttemptKey(
+    source: "local" | "lichess",
+    index: number,
+    puzzleId: string,
+): string {
     return `${source}:${index}:${puzzleId}`;
 }
 
@@ -135,7 +139,10 @@ export function useLichessPuzzleSource({
 
     const generate = useCallback(async () => {
         const current = puzzles[currentPuzzle];
-        if (current?.completion === "incomplete" && !helpedRef.current.has(attemptKey(current.id, currentPuzzle))) {
+        if (
+            current?.completion === "incomplete" &&
+            !helpedRef.current.has(attemptKey(current.id, currentPuzzle))
+        ) {
             remember(String(lichessIds[current.id] ?? current.id));
         }
         const recent = recentByAccount[account] ?? [];
@@ -191,7 +198,10 @@ export function useLichessPuzzleSource({
             if (
                 !puzzle?.id ||
                 submitted.includes(puzzle.id) ||
-                !shouldSubmitLichessAttempt(helpedRef.current.has(attemptKey(puzzle.id, index)), completion)
+                !shouldSubmitLichessAttempt(
+                    helpedRef.current.has(attemptKey(puzzle.id, index)),
+                    completion,
+                )
             )
                 return;
             const response = await commands.submitPuzzleResult(
