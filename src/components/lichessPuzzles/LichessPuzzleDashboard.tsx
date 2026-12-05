@@ -58,7 +58,7 @@ function isResult<T>(result: { status: string }): result is { status: "ok"; data
   return result.status === "ok";
 }
 
-export default function LichessPuzzleDashboard() {
+export default function LichessPuzzleDashboard({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation();
   const [account, setAccount] = useState<LichessAccountStatus | null>(null);
   const [dashboard, setDashboard] = useState<PuzzleDashboard | null>(null);
@@ -97,6 +97,7 @@ export default function LichessPuzzleDashboard() {
   useEffect(
     () => () => {
       pollLogin.current = false;
+      void commands.cancelLogin();
     },
     [],
   );
@@ -156,7 +157,7 @@ export default function LichessPuzzleDashboard() {
     );
 
   return (
-    <Stack p="xl" gap="lg" maw={1100} mx="auto">
+    <Stack p={embedded ? "md" : "xl"} gap="lg" maw={1100} w="100%" mx="auto">
       <Group justify="space-between">
         <Group>
           <IconPuzzle size="2rem" />

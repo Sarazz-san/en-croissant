@@ -6,7 +6,6 @@ import {
   IconCpu,
   IconDatabase,
   IconFiles,
-  IconPuzzle,
   IconSettings,
   IconUser,
 } from "@tabler/icons-react";
@@ -41,7 +40,6 @@ function NavbarLink({ url, icon: Icon, label }: NavbarLinkProps) {
 const linksdata = [
   { icon: IconChess, label: "Board", url: "/" },
   { icon: IconUser, label: "User", url: "/accounts" },
-  { icon: IconPuzzle, label: "LichessPuzzles", url: "/lichess-puzzles" },
   { icon: IconFiles, label: "Files", url: "/files" },
   {
     icon: IconDatabase,
