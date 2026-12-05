@@ -5,16 +5,25 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands } from "@/bindings";
+import { lichessPuzzleAngles, type PuzzleAngleCategory, findPuzzleAngle } from "./puzzleAngles";
 import { puzzleSourceFamily } from "./puzzleSource";
 
 export default function LichessPuzzleControls({
   id,
   onAngleChange,
   onDifficultyChange,
+  angle,
+  difficulty,
+  color,
+  onColorChange,
 }: {
   id: string;
   onAngleChange: (angle: string) => void;
   onDifficultyChange: (difficulty: string) => void;
+  angle: string;
+  difficulty: string;
+  color: string | null;
+  onColorChange: (color: string | null) => void;
 }) {
   const { t } = useTranslation();
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -81,21 +90,53 @@ export default function LichessPuzzleControls({
     );
   }
 
+  const angleGroups = (
+    [
+      "recommended",
+      "phases",
+      "motifs",
+      "advantage",
+      "mate",
+      "special",
+      "goals",
+      "length",
+      "origin",
+      "openings",
+    ] as PuzzleAngleCategory[]
+  ).map((category) => ({
+    group: t(`Puzzle.Lichess.AngleCategory.${category}`),
+    items: lichessPuzzleAngles
+      .filter((item) => item.category === category)
+      .map((item) => ({ value: item.value, label: item.label })),
+  }));
+  const safeAngle = findPuzzleAngle(angle)?.value ?? "mix";
+
   return (
     <Stack gap="xs">
       <Text size="sm">{t("Puzzle.Lichess.ConnectedAs", { username })}</Text>
       <Group grow>
         <Select
           label={t("Puzzle.Lichess.Angle")}
-          defaultValue="mix"
-          data={["mix", "mate", "advantage", "crushing", "endgame"]}
-          onChange={(value) => onAngleChange(value ?? "mix")}
+          value={safeAngle}
+          data={angleGroups}
+          searchable
+          onChange={(value) => onAngleChange(findPuzzleAngle(value)?.value ?? "mix")}
         />
         <Select
           label={t("Puzzle.Lichess.Difficulty")}
-          defaultValue="normal"
+          value={difficulty}
           data={["easiest", "easier", "normal", "harder", "hardest"]}
           onChange={(value) => onDifficultyChange(value ?? "normal")}
+        />
+        <Select
+          label={t("Puzzle.Lichess.Color")}
+          value={color ?? "both"}
+          data={[
+            { value: "both", label: t("Puzzle.Lichess.ColorBoth") },
+            { value: "white", label: t("Puzzle.Lichess.ColorWhite") },
+            { value: "black", label: t("Puzzle.Lichess.ColorBlack") },
+          ]}
+          onChange={(value) => onColorChange(value === "white" || value === "black" ? value : null)}
         />
       </Group>
       <Group>

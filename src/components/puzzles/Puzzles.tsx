@@ -420,6 +420,10 @@ function Puzzles({ id }: { id: string }) {
                       id={id}
                       onAngleChange={lichess.setAngle}
                       onDifficultyChange={lichess.setDifficulty}
+                      angle={lichess.angle}
+                      difficulty={lichess.difficulty}
+                      color={lichess.color}
+                      onColorChange={lichess.setColor}
                     />
                   )}
                   {source === "local" && (

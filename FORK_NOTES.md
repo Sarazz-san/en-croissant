@@ -21,6 +21,16 @@ move after an upstream merge; search for the surrounding symbol):
 - the rating card and the hint, analysis, and solution handlers near lines
   510 and 620-710 notify the hook while leaving Local behavior unchanged.
 
+Angle data is static in `src/components/lichessPuzzles/puzzleAngles.ts`. Theme
+keys and English labels were checked against Lichess's public
+`translation/source/puzzleTheme.xml`; opening families and variants use the
+public `lichess-org/chess-openings` CC0 data convention (`Name_With_Underscores`).
+Refresh this file only from those public sources, retain the API key exactly,
+add a test fixture when a new response contains a new theme, and run the
+duplicate/key tests. The API specification confirms that `angle` is an
+arbitrary theme/opening string, `difficulty` has five values, and `color` is
+optional with only `white` or `black`; the Rust client URL-encodes the angle.
+
 The state, request, and conversion logic belongs in
 `src/components/lichessPuzzles/useLichessPuzzleSource.ts`; keep new provider
 logic there rather than expanding the official component. To re-apply this

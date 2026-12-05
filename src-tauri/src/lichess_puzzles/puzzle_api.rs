@@ -124,6 +124,7 @@ struct Solution {
 pub async fn get_next_puzzle(
     angle: Option<String>,
     difficulty: Option<String>,
+    color: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<LichessPuzzle, String> {
     let token = state
@@ -145,6 +146,12 @@ pub async fn get_next_puzzle(
             return Err("INVALID_DIFFICULTY".to_string());
         }
         query.push(format!("difficulty={difficulty}"));
+    }
+    if let Some(color) = color.filter(|value| !value.is_empty()) {
+        if !matches!(color.as_str(), "white" | "black") {
+            return Err("INVALID_COLOR".to_string());
+        }
+        query.push(format!("color={color}"));
     }
     if !query.is_empty() {
         path.push('?');

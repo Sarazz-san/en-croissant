@@ -374,9 +374,9 @@ async revokeToken() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getNextPuzzle(angle: string | null, difficulty: string | null) : Promise<Result<LichessPuzzle, string>> {
+async getNextPuzzle(angle: string | null, difficulty: string | null, color: string | null) : Promise<Result<LichessPuzzle, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_next_puzzle", { angle, difficulty }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_next_puzzle", { angle, difficulty, color }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
