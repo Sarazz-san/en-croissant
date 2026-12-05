@@ -84,6 +84,36 @@ impl LichessClient {
         }
         Err("RATE_LIMITED".to_string())
     }
+
+    pub(crate) async fn post_json<T: for<'de> Deserialize<'de>, B: serde::Serialize>(
+        &self,
+        path: &str,
+        token: &str,
+        body: &B,
+    ) -> Result<T, String> {
+        let _permit = self
+            .request_gate
+            .acquire()
+            .await
+            .map_err(|error| error.to_string())?;
+        let response = self
+            .http
+            .post(format!("{}{}", self.base_url, path))
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => Err("SESSION_EXPIRED".to_string()),
+            StatusCode::TOO_MANY_REQUESTS => Err("RATE_LIMITED".to_string()),
+            status if !status.is_success() => Err(format!("HTTP_{}", status.as_u16())),
+            _ => response
+                .json::<T>()
+                .await
+                .map_err(|error| error.to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
