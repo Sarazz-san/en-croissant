@@ -374,9 +374,17 @@ async revokeToken() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getDashboard(days: number) : Promise<Result<PuzzleDashboard, string>> {
+async getNextPuzzle(angle: string | null, difficulty: string | null) : Promise<Result<LichessPuzzle, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_dashboard", { days }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_next_puzzle", { angle, difficulty }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async submitPuzzleResult(id: string, win: boolean) : Promise<Result<LichessSubmitResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("submit_puzzle_result", { id, win }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -596,6 +604,8 @@ export type GameState = { gameId: string; status: GameStatus; initialFen: string
 export type GameStatus = "playing" | { finished: { result: GameResult } }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
 export type LichessAccountStatus = { connected: boolean; username: string | null }
+export type LichessPuzzle = { id: string; local_id: number; fen: string; moves: string[]; rating: number; themes: string[] }
+export type LichessSubmitResult = { rating: number | null; ratingDiff: number | null }
 export type MaiaConfig = { enginePath: string; weightsPath: string; options?: EngineOption[]; variety: MaiaVariety }
 export type MaiaVariety = "weak" | "normal" | "strong"
 export type MaiaWeights = { directory: string; levels: number[] }
@@ -617,10 +627,7 @@ export type PositionStats = { move: string; total: number; white: number; draw: 
 export type ProgressEvent = { id: string; progress: number; finished: boolean }
 export type ProgressItem = { id: string; progress: number; finished: boolean }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
-export type PuzzleDashboard = { days: number; global: PuzzlePerformance; themes: Partial<{ [key in string]: PuzzleThemeStats }> }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: bigint; path: string }
-export type PuzzlePerformance = { first_wins: number; nb: number; performance: number; puzzle_rating_avg: number; replay_wins: number }
-export type PuzzleThemeStats = { results: PuzzlePerformance; theme: string }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
 export type QueryResponse<T> = { data: T; count: number | null }
 export type Score = { value: ScoreValue; 

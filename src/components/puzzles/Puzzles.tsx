@@ -61,6 +61,8 @@ import MoveControls from "../common/MoveControls";
 import { TreeStateContext } from "../common/TreeStateContext";
 import AddPuzzle from "./AddPuzzle";
 import PuzzleBoard from "./PuzzleBoard";
+import LichessPuzzleControls from "../lichessPuzzles/LichessPuzzleControls";
+import { puzzleSourceFamily } from "../lichessPuzzles/puzzleSource";
 
 function Puzzles({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -71,10 +73,26 @@ function Puzzles({ id }: { id: string }) {
   const makeMove = useStore(store, (s) => s.makeMove);
   const setShapes = useStore(store, (s) => s.setShapes);
   const currentMove = useStore(store, (s) => s.currentNode().move);
+  const [source, setSource] = useAtom(puzzleSourceFamily(id));
   const [puzzles, setPuzzles] = useSessionStorage<Puzzle[]>({
-    key: `${id}-puzzles`,
+    key: `${id}-${source}-puzzles`,
     defaultValue: [],
   });
+  const [lichessIds, setLichessIds] = useSessionStorage<Record<number, string>>({
+    key: `${id}-lichess-ids`,
+    defaultValue: {},
+  });
+  const [helped, setHelped] = useSessionStorage<number[]>({
+    key: `${id}-lichess-helped`,
+    defaultValue: [],
+  });
+  const [submitted, setSubmitted] = useSessionStorage<number[]>({
+    key: `${id}-lichess-submitted`,
+    defaultValue: [],
+  });
+  const [lichessAngle, setLichessAngle] = useState("mix");
+  const [lichessDifficulty, setLichessDifficulty] = useState("normal");
+  const [lichessRating, setLichessRating] = useState<number | null>(null);
   const [currentPuzzle, setCurrentPuzzle] = useAtom(currentPuzzleAtom);
 
   const [puzzleDbs, setPuzzleDbs] = useState<PuzzleDatabaseInfo[]>([]);
@@ -83,11 +101,12 @@ function Puzzles({ id }: { id: string }) {
   const [settingsOpened, setSettingsOpened] = useState(false);
 
   useEffect(() => {
+    if (source !== "local") return;
     getPuzzleDatabases().then((databases) => {
       setPuzzleDbs(databases);
       setSelectedDb((current) => (databases.some((db) => db.path === current) ? current : null));
     });
-  }, [setSelectedDb]);
+  }, [setSelectedDb, source]);
 
   const [ratingRange, setRatingRange] = useAtom(puzzleRatingRangeAtom);
 
@@ -100,7 +119,7 @@ function Puzzles({ id }: { id: string }) {
   useEffect(() => {
     setThemesTableMissing(false);
 
-    if (!selectedDb) {
+    if (source !== "local" || !selectedDb) {
       setAvailableThemes([]);
       return;
     }
@@ -117,7 +136,9 @@ function Puzzles({ id }: { id: string }) {
         setThemesTableMissing(true);
       }
     });
-  }, [selectedDb]);
+  }, [selectedDb, source]);
+
+  useEffect(() => setCurrentPuzzle(0), [source, setCurrentPuzzle]);
 
   const [jumpToNextPuzzleImmediately, setJumpToNextPuzzleImmediately] =
     useAtom(jumpToNextPuzzleAtom);
@@ -148,6 +169,27 @@ function Puzzles({ id }: { id: string }) {
   const solutionAbortRef = useRef<AbortController | null>(null);
 
   async function generatePuzzle(db: string, force: boolean = false) {
+    if (source === "lichess") {
+      const res = await commands.getNextPuzzle(lichessAngle, lichessDifficulty);
+      const puzzle = unwrap(res);
+      const newPuzzle: Puzzle = {
+        id: puzzle.local_id,
+        fen: puzzle.fen,
+        moves: puzzle.moves,
+        rating: puzzle.rating,
+        rating_deviation: 0,
+        popularity: 0,
+        nb_plays: 0,
+        completion: "incomplete",
+        themes: puzzle.themes,
+      };
+      setLichessIds((ids) => ({ ...ids, [puzzle.local_id]: puzzle.id }));
+      setPuzzles((current) => (force ? [...current, newPuzzle] : [...current, newPuzzle]));
+      setCurrentPuzzle(puzzles.length);
+      setPuzzle(newPuzzle);
+      if (trackTime) setTimerStart(Date.now());
+      return;
+    }
     let nextIndex = puzzles.findIndex((p, i) => i > currentPuzzle && p.completion === "incomplete");
     if (nextIndex === -1) {
       nextIndex = puzzles.findIndex((p, i) => i < currentPuzzle && p.completion === "incomplete");
@@ -202,7 +244,21 @@ function Puzzles({ id }: { id: string }) {
     });
     setTimerStart(null);
 
-    if (selectedDb && puzzle?.id) {
+    if (
+      source === "lichess" &&
+      puzzle?.id &&
+      !helped.includes(puzzle.id) &&
+      !submitted.includes(puzzle.id)
+    ) {
+      const result = await commands.submitPuzzleResult(
+        lichessIds[puzzle.id] ?? "",
+        completion === "correct",
+      );
+      if (result.status === "ok") {
+        setSubmitted((ids) => [...ids, puzzle.id]);
+        setLichessRating(result.data.rating);
+      }
+    } else if (source === "local" && selectedDb && puzzle?.id) {
       const res = await commands.getThemesForPuzzle(selectedDb, puzzle.id);
       if (res.status === "ok") {
         setPuzzles((puzzles) => {
@@ -211,6 +267,12 @@ function Puzzles({ id }: { id: string }) {
         });
       }
     }
+  }
+
+  function markLichessHelp() {
+    const puzzle = puzzles[currentPuzzle];
+    if (source === "lichess" && puzzle)
+      setHelped((ids) => (ids.includes(puzzle.id) ? ids : [...ids, puzzle.id]));
   }
 
   const [addOpened, setAddOpened] = useState(false);
@@ -301,7 +363,7 @@ function Puzzles({ id }: { id: string }) {
           currentPuzzle={currentPuzzle}
           changeCompletion={changeCompletion}
           generatePuzzle={generatePuzzle}
-          db={selectedDb}
+          db={source === "lichess" ? "lichess" : selectedDb}
         />
       </Portal>
       <Portal target="#topRight" style={{ height: "100%" }}>
@@ -325,7 +387,7 @@ function Puzzles({ id }: { id: string }) {
             opened={deleteModalOpened}
             onClose={() => setDeleteModalOpened(false)}
             onConfirm={async () => {
-              if (selectedDb) {
+              if (source === "local" && selectedDb) {
                 await commands.deletePuzzleDatabase(selectedDb);
                 setPuzzleDbs((dbs) => dbs.filter((db) => db.path !== selectedDb));
                 setSelectedDb(null);
@@ -340,19 +402,25 @@ function Puzzles({ id }: { id: string }) {
           <Group justify="space-between" pb="sm">
             <Select
               style={{ flex: 1 }}
-              data={puzzleDbs
-                .map((p) => ({
-                  label: p.title.replace(/\.(duckdb|db3)$/i, ""),
-                  value: p.path,
-                }))
-                .concat({ label: `+ ${t("Common.AddNew")}`, value: "add" })}
-              value={selectedDb}
+              data={[
+                { label: t("Puzzle.Lichess.Source"), value: "lichess" },
+                ...puzzleDbs
+                  .map((p) => ({
+                    label: p.title.replace(/\.(duckdb|db3)$/i, ""),
+                    value: p.path,
+                  }))
+                  .concat({ label: `+ ${t("Common.AddNew")}`, value: "add" }),
+              ]}
+              value={source === "lichess" ? "lichess" : selectedDb}
               clearable={false}
               placeholder={t("Puzzle.SelectDatabase")}
               onChange={(v) => {
-                if (v === "add") {
+                if (v === "lichess") {
+                  setSource("lichess");
+                } else if (v === "add") {
                   setAddOpened(true);
                 } else {
+                  setSource("local");
                   setSelectedDb(v);
                 }
               }}
@@ -361,7 +429,7 @@ function Puzzles({ id }: { id: string }) {
               <Tooltip label="Delete database">
                 <ActionIcon
                   color="red"
-                  disabled={!selectedDb}
+                  disabled={source !== "local" || !selectedDb}
                   onClick={() => setDeleteModalOpened(true)}
                 >
                   <IconTrash size={20} />
@@ -382,80 +450,92 @@ function Puzzles({ id }: { id: string }) {
             <Accordion.Item value="settings">
               <Accordion.Panel>
                 <Stack gap="md">
-                  {themesTableMissing && (
-                    <Alert
-                      icon={<IconAlertTriangle />}
-                      title="Puzzle database outdated"
-                      color="yellow"
-                    >
-                      This database does not support themes. Update to the latest puzzle DB.
-                    </Alert>
+                  {source === "lichess" && (
+                    <LichessPuzzleControls
+                      id={id}
+                      onHelpUsed={markLichessHelp}
+                      onAngleChange={setLichessAngle}
+                      onDifficultyChange={setLichessDifficulty}
+                    />
                   )}
-                  <div>
-                    <Text size="sm" fw={500} mb={4}>
-                      {t("Puzzle.RatingRange")}
-                    </Text>
-                    <RangeSlider
-                      min={600}
-                      my="md"
-                      max={2800}
-                      value={ratingRange}
-                      onChange={setRatingRange}
-                      disabled={progressive}
-                      marks={[
-                        { value: 600, label: "600" },
-                        { value: 1700, label: "1700" },
-                        { value: 2800, label: "2800" },
-                      ]}
-                    />
-                  </div>
-                  <Select
-                    label="Theme"
-                    placeholder="All themes"
-                    data={availableThemes.map((theme) => ({
-                      label: formatThemeLabel(theme),
-                      value: theme,
-                    }))}
-                    value={effectiveSelectedTheme}
-                    onChange={setSelectedTheme}
-                    clearable
-                    searchable
-                  />
-                  <SimpleGrid cols={2} spacing="sm">
-                    <Switch
-                      label={t("Puzzle.Progressive")}
-                      description={t("Puzzle.Progressive.Desc")}
-                      checked={progressive}
-                      onChange={(event) => setProgressive(event.currentTarget.checked)}
-                    />
-                    <Switch
-                      label={t("Puzzle.HideRating")}
-                      description={t("Puzzle.HideRating.Desc")}
-                      checked={hideRating}
-                      onChange={(event) => setHideRating(event.currentTarget.checked)}
-                    />
-                    <Switch
-                      label={t("Puzzle.JumpToNextPuzzleImmediately")}
-                      description={t("Puzzle.JumpToNextPuzzleImmediately.Desc")}
-                      checked={jumpToNextPuzzleImmediately}
-                      onChange={(event) =>
-                        setJumpToNextPuzzleImmediately(event.currentTarget.checked)
-                      }
-                    />
-                    <Switch
-                      label={t("Puzzle.TrackPuzzleTime")}
-                      description={t("Puzzle.TrackPuzzleTime.Desc")}
-                      checked={trackTime}
-                      onChange={(event) => {
-                        if (!event.currentTarget.checked) {
-                          setTimerStart(null);
-                          setTrackTime(false);
-                        } else {
-                          setTrackTime(true);
-                        }
-                      }}
-                    />
-                  </SimpleGrid>
+                  {source === "local" && (
+                    <>
+                      {themesTableMissing && (
+                        <Alert
+                          icon={<IconAlertTriangle />}
+                          title="Puzzle database outdated"
+                          color="yellow"
+                        >
+                          This database does not support themes. Update to the latest puzzle DB.
+                        </Alert>
+                      )}
+                      <div>
+                        <Text size="sm" fw={500} mb={4}>
+                          {t("Puzzle.RatingRange")}
+                        </Text>
+                        <RangeSlider
+                          min={600}
+                          my="md"
+                          max={2800}
+                          value={ratingRange}
+                          onChange={setRatingRange}
+                          disabled={progressive}
+                          marks={[
+                            { value: 600, label: "600" },
+                            { value: 1700, label: "1700" },
+                            { value: 2800, label: "2800" },
+                          ]}
+                        />
+                      </div>
+                      <Select
+                        label="Theme"
+                        placeholder="All themes"
+                        data={availableThemes.map((theme) => ({
+                          label: formatThemeLabel(theme),
+                          value: theme,
+                        }))}
+                        value={effectiveSelectedTheme}
+                        onChange={setSelectedTheme}
+                        clearable
+                        searchable
+                      />
+                      <SimpleGrid cols={2} spacing="sm">
+                        <Switch
+                          label={t("Puzzle.Progressive")}
+                          description={t("Puzzle.Progressive.Desc")}
+                          checked={progressive}
+                          onChange={(event) => setProgressive(event.currentTarget.checked)}
+                        />
+                        <Switch
+                          label={t("Puzzle.HideRating")}
+                          description={t("Puzzle.HideRating.Desc")}
+                          checked={hideRating}
+                          onChange={(event) => setHideRating(event.currentTarget.checked)}
+                        />
+                        <Switch
+                          label={t("Puzzle.JumpToNextPuzzleImmediately")}
+                          description={t("Puzzle.JumpToNextPuzzleImmediately.Desc")}
+                          checked={jumpToNextPuzzleImmediately}
+                          onChange={(event) =>
+                            setJumpToNextPuzzleImmediately(event.currentTarget.checked)
+                          }
+                        />
+                        <Switch
+                          label={t("Puzzle.TrackPuzzleTime")}
+                          description={t("Puzzle.TrackPuzzleTime.Desc")}
+                          checked={trackTime}
+                          onChange={(event) => {
+                            if (!event.currentTarget.checked) {
+                              setTimerStart(null);
+                              setTrackTime(false);
+                            } else {
+                              setTrackTime(true);
+                            }
+                          }}
+                        />
+                      </SimpleGrid>
+                    </>
+                  )}
                 </Stack>
               </Accordion.Panel>
             </Accordion.Item>
@@ -466,9 +546,11 @@ function Puzzles({ id }: { id: string }) {
                 {t("Puzzle.Rating")}
               </Text>
               <Text fw={700} size="lg">
-                {isPuzzleIncomplete && hideRating && puzzles[currentPuzzle]?.rating
-                  ? "?"
-                  : puzzles[currentPuzzle]?.rating || "-"}
+                {source === "lichess" && lichessRating !== null
+                  ? lichessRating
+                  : isPuzzleIncomplete && hideRating && puzzles[currentPuzzle]?.rating
+                    ? "?"
+                    : puzzles[currentPuzzle]?.rating || "-"}
               </Text>
             </Paper>
 
@@ -555,16 +637,19 @@ function Puzzles({ id }: { id: string }) {
             <Group gap="xs">
               <Tooltip label={t("Puzzle.NewPuzzle")}>
                 <ActionIcon
-                  disabled={!selectedDb}
-                  onClick={() => generatePuzzle(selectedDb!, true)}
+                  disabled={source === "local" ? !selectedDb : false}
+                  onClick={() =>
+                    generatePuzzle(source === "lichess" ? "lichess" : selectedDb!, true)
+                  }
                 >
                   <IconPlus />
                 </ActionIcon>
               </Tooltip>
               <Tooltip label={t("Puzzle.AnalyzePosition")}>
                 <ActionIcon
-                  disabled={!selectedDb}
-                  onClick={() =>
+                  disabled={source === "local" ? !selectedDb : puzzles.length === 0}
+                  onClick={() => {
+                    markLichessHelp();
                     createTab({
                       tab: {
                         name: "Puzzle Analysis",
@@ -581,8 +666,8 @@ function Puzzles({ id }: { id: string }) {
                             ? "black"
                             : "white",
                       },
-                    })
-                  }
+                    });
+                  }}
                 >
                   <IconZoomCheck />
                 </ActionIcon>
@@ -645,6 +730,7 @@ function Puzzles({ id }: { id: string }) {
                   // First click: Add circle
                   setShapes([...currentShapes, { orig: from, dest: undefined, brush: "green" }]);
                 }
+                markLichessHelp();
               }}
               disabled={
                 puzzles.length === 0 || currentlyOnLastMoveOrNoLastMove() || isPlayingSolution
@@ -657,6 +743,7 @@ function Puzzles({ id }: { id: string }) {
               variant="light"
               fullWidth
               onClick={async () => {
+                markLichessHelp();
                 solutionAbortRef.current?.abort();
                 const abortController = new AbortController();
                 solutionAbortRef.current = abortController;
