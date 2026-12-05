@@ -63,6 +63,7 @@ import AddPuzzle from "./AddPuzzle";
 import PuzzleBoard from "./PuzzleBoard";
 import LichessPuzzleControls from "../lichessPuzzles/LichessPuzzleControls";
 import { puzzleSourceFamily } from "../lichessPuzzles/puzzleSource";
+import { useLichessPuzzleSource } from "../lichessPuzzles/useLichessPuzzleSource";
 
 function Puzzles({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -78,21 +79,6 @@ function Puzzles({ id }: { id: string }) {
     key: `${id}-${source}-puzzles`,
     defaultValue: [],
   });
-  const [lichessIds, setLichessIds] = useSessionStorage<Record<number, string>>({
-    key: `${id}-lichess-ids`,
-    defaultValue: {},
-  });
-  const [helped, setHelped] = useSessionStorage<number[]>({
-    key: `${id}-lichess-helped`,
-    defaultValue: [],
-  });
-  const [submitted, setSubmitted] = useSessionStorage<number[]>({
-    key: `${id}-lichess-submitted`,
-    defaultValue: [],
-  });
-  const [lichessAngle, setLichessAngle] = useState("mix");
-  const [lichessDifficulty, setLichessDifficulty] = useState("normal");
-  const [lichessRating, setLichessRating] = useState<number | null>(null);
   const [currentPuzzle, setCurrentPuzzle] = useAtom(currentPuzzleAtom);
 
   const [puzzleDbs, setPuzzleDbs] = useState<PuzzleDatabaseInfo[]>([]);
@@ -170,24 +156,7 @@ function Puzzles({ id }: { id: string }) {
 
   async function generatePuzzle(db: string, force: boolean = false) {
     if (source === "lichess") {
-      const res = await commands.getNextPuzzle(lichessAngle, lichessDifficulty);
-      const puzzle = unwrap(res);
-      const newPuzzle: Puzzle = {
-        id: puzzle.local_id,
-        fen: puzzle.fen,
-        moves: puzzle.moves,
-        rating: puzzle.rating,
-        rating_deviation: 0,
-        popularity: 0,
-        nb_plays: 0,
-        completion: "incomplete",
-        themes: puzzle.themes,
-      };
-      setLichessIds((ids) => ({ ...ids, [puzzle.local_id]: puzzle.id }));
-      setPuzzles((current) => (force ? [...current, newPuzzle] : [...current, newPuzzle]));
-      setCurrentPuzzle(puzzles.length);
-      setPuzzle(newPuzzle);
-      if (trackTime) setTimerStart(Date.now());
+      await lichess.generate();
       return;
     }
     let nextIndex = puzzles.findIndex((p, i) => i > currentPuzzle && p.completion === "incomplete");
@@ -244,20 +213,8 @@ function Puzzles({ id }: { id: string }) {
     });
     setTimerStart(null);
 
-    if (
-      source === "lichess" &&
-      puzzle?.id &&
-      !helped.includes(puzzle.id) &&
-      !submitted.includes(puzzle.id)
-    ) {
-      const result = await commands.submitPuzzleResult(
-        lichessIds[puzzle.id] ?? "",
-        completion === "correct",
-      );
-      if (result.status === "ok") {
-        setSubmitted((ids) => [...ids, puzzle.id]);
-        setLichessRating(result.data.rating);
-      }
+    if (source === "lichess") {
+      await lichess.submit(puzzle, completion);
     } else if (source === "local" && selectedDb && puzzle?.id) {
       const res = await commands.getThemesForPuzzle(selectedDb, puzzle.id);
       if (res.status === "ok") {
@@ -267,12 +224,6 @@ function Puzzles({ id }: { id: string }) {
         });
       }
     }
-  }
-
-  function markLichessHelp() {
-    const puzzle = puzzles[currentPuzzle];
-    if (source === "lichess" && puzzle)
-      setHelped((ids) => (ids.includes(puzzle.id) ? ids : [...ids, puzzle.id]));
   }
 
   const [addOpened, setAddOpened] = useState(false);
@@ -286,6 +237,16 @@ function Puzzles({ id }: { id: string }) {
   const [timerStart, setTimerStart] = useAtom(currentPuzzleTimerAtom);
   const [, setTick] = useState(0);
   const isPuzzleIncomplete = puzzles[currentPuzzle]?.completion === "incomplete";
+  const lichess = useLichessPuzzleSource({
+    id,
+    puzzles,
+    currentPuzzle,
+    setPuzzles,
+    setCurrentPuzzle,
+    setPuzzle,
+    trackTime,
+    setTimerStart,
+  });
   const elapsedTime =
     timerStart && isPuzzleIncomplete && trackTime
       ? Date.now() - timerStart
@@ -453,9 +414,9 @@ function Puzzles({ id }: { id: string }) {
                   {source === "lichess" && (
                     <LichessPuzzleControls
                       id={id}
-                      onHelpUsed={markLichessHelp}
-                      onAngleChange={setLichessAngle}
-                      onDifficultyChange={setLichessDifficulty}
+                      onHelpUsed={lichess.markHelped}
+                      onAngleChange={lichess.setAngle}
+                      onDifficultyChange={lichess.setDifficulty}
                     />
                   )}
                   {source === "local" && (
@@ -546,8 +507,8 @@ function Puzzles({ id }: { id: string }) {
                 {t("Puzzle.Rating")}
               </Text>
               <Text fw={700} size="lg">
-                {source === "lichess" && lichessRating !== null
-                  ? lichessRating
+                {source === "lichess" && lichess.rating !== null
+                  ? lichess.rating
                   : isPuzzleIncomplete && hideRating && puzzles[currentPuzzle]?.rating
                     ? "?"
                     : puzzles[currentPuzzle]?.rating || "-"}
@@ -649,7 +610,7 @@ function Puzzles({ id }: { id: string }) {
                 <ActionIcon
                   disabled={source === "local" ? !selectedDb : puzzles.length === 0}
                   onClick={() => {
-                    markLichessHelp();
+                    if (source === "lichess") lichess.markHelped();
                     createTab({
                       tab: {
                         name: "Puzzle Analysis",
@@ -730,7 +691,7 @@ function Puzzles({ id }: { id: string }) {
                   // First click: Add circle
                   setShapes([...currentShapes, { orig: from, dest: undefined, brush: "green" }]);
                 }
-                markLichessHelp();
+                if (source === "lichess") lichess.markHelped();
               }}
               disabled={
                 puzzles.length === 0 || currentlyOnLastMoveOrNoLastMove() || isPlayingSolution
@@ -743,7 +704,7 @@ function Puzzles({ id }: { id: string }) {
               variant="light"
               fullWidth
               onClick={async () => {
-                markLichessHelp();
+                if (source === "lichess") lichess.markHelped();
                 solutionAbortRef.current?.abort();
                 const abortController = new AbortController();
                 solutionAbortRef.current = abortController;
