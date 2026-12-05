@@ -3,6 +3,7 @@ import {
     MAX_RECENT_LICHESS_PUZZLES,
     rememberLichessPuzzle,
     normalizeLichessColor,
+  makeLichessAttemptKey,
     shouldRetryLichessPuzzle,
     shouldSubmitLichessAttempt,
 } from "./useLichessPuzzleSource";
@@ -21,6 +22,15 @@ describe("Lichess puzzle attempt policy", () => {
         expect(normalizeLichessColor("green")).toBeNull();
         expect(normalizeLichessColor(null)).toBeNull();
     });
+
+  it("separates helped state by source and attempt", () => {
+    expect(makeLichessAttemptKey("lichess", 0, "p1")).not.toBe(
+      makeLichessAttemptKey("lichess", 1, "p1"),
+    );
+    expect(makeLichessAttemptKey("lichess", 0, "p1")).not.toBe(
+      makeLichessAttemptKey("local", 0, "p1"),
+    );
+  });
 
     it("retries recent puzzles at most four times then accepts one", () => {
         expect(shouldRetryLichessPuzzle(["abc"], "abc", 0)).toBe(true);

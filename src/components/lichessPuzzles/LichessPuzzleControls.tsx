@@ -16,6 +16,7 @@ export default function LichessPuzzleControls({
   difficulty,
   color,
   onColorChange,
+  onResetSession,
 }: {
   id: string;
   onAngleChange: (angle: string) => void;
@@ -24,6 +25,7 @@ export default function LichessPuzzleControls({
   difficulty: string;
   color: string | null;
   onColorChange: (color: string | null) => void;
+  onResetSession: () => void;
 }) {
   const { t } = useTranslation();
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -54,6 +56,7 @@ export default function LichessPuzzleControls({
       if (status.status === "ok" && status.data.connected) {
         setConnected(true);
         setUsername(status.data.username);
+        onResetSession();
         setPending(false);
         return;
       }
@@ -67,6 +70,7 @@ export default function LichessPuzzleControls({
     setBusy(false);
     setConnected(false);
     setUsername(null);
+    onResetSession();
   }
 
   if (connected === null) return null;

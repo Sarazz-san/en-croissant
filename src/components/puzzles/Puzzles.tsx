@@ -206,7 +206,7 @@ function Puzzles({ id }: { id: string }) {
   async function changeCompletion(completion: Completion) {
     const timeSpent = timerStart !== null ? Date.now() - timerStart : 0;
     const puzzle = puzzles[currentPuzzle];
-    if (source === "lichess" && lichess.isHelped(puzzle?.id)) {
+    if (source === "lichess" && lichess.isHelped(puzzle?.id, currentPuzzle)) {
       setTimerStart(null);
       return;
     }
@@ -218,7 +218,7 @@ function Puzzles({ id }: { id: string }) {
     setTimerStart(null);
 
     if (source === "lichess") {
-      await lichess.submit(puzzle, completion);
+      await lichess.submit(puzzle, currentPuzzle, completion);
     } else if (source === "local" && selectedDb && puzzle?.id) {
       const res = await commands.getThemesForPuzzle(selectedDb, puzzle.id);
       if (res.status === "ok") {
@@ -243,6 +243,7 @@ function Puzzles({ id }: { id: string }) {
   const isPuzzleIncomplete = puzzles[currentPuzzle]?.completion === "incomplete";
   const lichess = useLichessPuzzleSource({
     id,
+    source,
     puzzles,
     currentPuzzle,
     setPuzzles,
@@ -424,6 +425,7 @@ function Puzzles({ id }: { id: string }) {
                       difficulty={lichess.difficulty}
                       color={lichess.color}
                       onColorChange={lichess.setColor}
+                      onResetSession={lichess.resetHelpedState}
                     />
                   )}
                   {source === "local" && (
@@ -744,11 +746,11 @@ function Puzzles({ id }: { id: string }) {
           <Paper withBorder p="md" mih="5rem">
             <ScrollArea h="100%" offsetScrollbars>
               <ChallengeHistory
-                challenges={puzzles.map((p) => ({
+                challenges={puzzles.map((p, i) => ({
                   ...p,
-                  helped: source === "lichess" && lichess.isHelped(p.id),
+                  helped: source === "lichess" && lichess.isHelped(p.id, i),
                   label:
-                    source === "lichess" && lichess.isHelped(p.id)
+                    source === "lichess" && lichess.isHelped(p.id, i)
                       ? t("Puzzle.Lichess.Helped")
                       : p.rating?.toString() ?? "-",
                 }))}

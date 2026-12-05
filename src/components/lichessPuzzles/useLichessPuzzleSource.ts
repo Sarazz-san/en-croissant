@@ -32,8 +32,13 @@ export function normalizeLichessColor(color: string | null): "white" | "black" |
     return color === "white" || color === "black" ? color : null;
 }
 
+export function makeLichessAttemptKey(source: "local" | "lichess", index: number, puzzleId: string): string {
+    return `${source}:${index}:${puzzleId}`;
+}
+
 type UseLichessPuzzleSourceArgs = {
     id: string;
+    source: "local" | "lichess";
     puzzles: Puzzle[];
     currentPuzzle: number;
     setPuzzles: SetPuzzles;
@@ -45,6 +50,7 @@ type UseLichessPuzzleSourceArgs = {
 
 export function useLichessPuzzleSource({
     id,
+    source,
     puzzles,
     currentPuzzle,
     setPuzzles,
@@ -57,8 +63,8 @@ export function useLichessPuzzleSource({
         key: `${id}-lichess-ids`,
         defaultValue: {},
     });
-    const [helped, setHelped] = useSessionStorage<number[]>({
-        key: `${id}-lichess-helped`,
+    const [helped, setHelped] = useSessionStorage<string[]>({
+        key: `${id}-${source}-lichess-helped`,
         defaultValue: [],
     });
     const [submitted, setSubmitted] = useSessionStorage<number[]>({
@@ -71,6 +77,7 @@ export function useLichessPuzzleSource({
         defaultValue: {},
     });
     const helpedRef = useRef(new Set(helped));
+    const previousSourceRef = useRef(source);
     const [angle, setAngle] = useLocalStorage({ key: `${id}-lichess-angle`, defaultValue: "mix" });
     const [difficulty, setDifficulty] = useLocalStorage({
         key: `${id}-lichess-difficulty`,
@@ -89,12 +96,32 @@ export function useLichessPuzzleSource({
         : "normal";
     const selectedColor = normalizeLichessColor(color);
 
+    const attemptKey = useCallback(
+        (puzzleId: number, index: number) =>
+            makeLichessAttemptKey(source, index, lichessIds[puzzleId] ?? String(puzzleId)),
+        [lichessIds, source],
+    );
+
+    useEffect(() => {
+        if (previousSourceRef.current !== source) {
+            helpedRef.current.clear();
+            setHelped([]);
+            previousSourceRef.current = source;
+        }
+    }, [setHelped, source]);
+
     useEffect(() => {
         void commands.getAccountStatus().then((response) => {
             if (response.status === "ok" && response.data.username)
                 setAccount(response.data.username);
         });
     }, []);
+
+    useEffect(() => {
+        if (account === "anonymous") return;
+        helpedRef.current.clear();
+        setHelped([]);
+    }, [account, setHelped]);
 
     const remember = useCallback(
         (puzzleId: string) => {
@@ -108,7 +135,7 @@ export function useLichessPuzzleSource({
 
     const generate = useCallback(async () => {
         const current = puzzles[currentPuzzle];
-        if (current?.completion === "incomplete" && !helpedRef.current.has(current.id)) {
+        if (current?.completion === "incomplete" && !helpedRef.current.has(attemptKey(current.id, currentPuzzle))) {
             remember(String(lichessIds[current.id] ?? current.id));
         }
         const recent = recentByAccount[account] ?? [];
@@ -142,6 +169,7 @@ export function useLichessPuzzleSource({
         if (trackTime) setTimerStart(Date.now());
     }, [
         account,
+        attemptKey,
         currentPuzzle,
         lichessIds,
         puzzles,
@@ -159,11 +187,11 @@ export function useLichessPuzzleSource({
     ]);
 
     const submit = useCallback(
-        async (puzzle: Puzzle | undefined, completion: Completion) => {
+        async (puzzle: Puzzle | undefined, index: number, completion: Completion) => {
             if (
                 !puzzle?.id ||
                 submitted.includes(puzzle.id) ||
-                !shouldSubmitLichessAttempt(helpedRef.current.has(puzzle.id), completion)
+                !shouldSubmitLichessAttempt(helpedRef.current.has(attemptKey(puzzle.id, index)), completion)
             )
                 return;
             const response = await commands.submitPuzzleResult(
@@ -175,17 +203,29 @@ export function useLichessPuzzleSource({
                 setRating(response.data.rating);
             }
         },
-        [lichessIds, setSubmitted, submitted],
+        [attemptKey, lichessIds, setSubmitted, submitted],
     );
 
     const markHelped = useCallback(() => {
         const puzzle = puzzles[currentPuzzle];
         if (puzzle) {
-            helpedRef.current.add(puzzle.id);
+            helpedRef.current.add(attemptKey(puzzle.id, currentPuzzle));
             remember(String(lichessIds[puzzle.id] ?? puzzle.id));
-            setHelped((ids) => (ids.includes(puzzle.id) ? ids : [...ids, puzzle.id]));
+            const key = attemptKey(puzzle.id, currentPuzzle);
+            setHelped((ids) => (ids.includes(key) ? ids : [...ids, key]));
         }
-    }, [currentPuzzle, lichessIds, puzzles, remember, setHelped]);
+    }, [attemptKey, currentPuzzle, lichessIds, puzzles, remember, setHelped]);
+
+    const isHelped = useCallback(
+        (puzzleId: number | undefined, index: number) =>
+            puzzleId !== undefined && helpedRef.current.has(attemptKey(puzzleId, index)),
+        [attemptKey],
+    );
+
+    const resetHelpedState = useCallback(() => {
+        helpedRef.current.clear();
+        setHelped([]);
+    }, [setHelped]);
 
     return {
         angle: selectedAngle,
@@ -195,8 +235,8 @@ export function useLichessPuzzleSource({
         generate,
         submit,
         markHelped,
-        isHelped: (puzzleId: number | undefined) =>
-            puzzleId !== undefined && helpedRef.current.has(puzzleId),
+        isHelped,
+        resetHelpedState,
         helpedIds: helped,
         setAngle,
         setDifficulty,
