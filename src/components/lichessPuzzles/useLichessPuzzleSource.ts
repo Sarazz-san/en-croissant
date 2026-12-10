@@ -1,6 +1,6 @@
 import { useLocalStorage, useSessionStorage } from "@mantine/hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands } from "@/bindings";
+import { commands, type LichessReserveSettings, type LichessSyncStatus } from "@/bindings";
 import type { Completion, Puzzle } from "@/utils/puzzles";
 import { unwrap } from "@/utils/unwrap";
 import { findPuzzleAngle } from "./puzzleAngles";
@@ -75,7 +75,10 @@ export function useLichessPuzzleSource({
         key: `${id}-lichess-submitted`,
         defaultValue: [],
     });
-    const [account, setAccount] = useState("anonymous");
+    const [account, setAccount] = useLocalStorage({
+        key: "lichess-account",
+        defaultValue: "anonymous",
+    });
     const [recentByAccount, setRecentByAccount] = useLocalStorage<Record<string, string[]>>({
         key: "lichess-puzzle-recent",
         defaultValue: {},
@@ -92,6 +95,9 @@ export function useLichessPuzzleSource({
         defaultValue: null,
     });
     const [rating, setRating] = useState<number | null>(null);
+    const [syncStatus, setSyncStatus] = useState<LichessSyncStatus | null>(null);
+    const [syncFailed, setSyncFailed] = useState(false);
+    const [reserveSettings, setReserveSettings] = useState<LichessReserveSettings | null>(null);
     const selectedAngle = findPuzzleAngle(angle)?.value ?? "mix";
     const selectedDifficulty = ["easiest", "easier", "normal", "harder", "hardest"].includes(
         difficulty,
@@ -119,13 +125,58 @@ export function useLichessPuzzleSource({
             if (response.status === "ok" && response.data.username)
                 setAccount(response.data.username);
         });
-    }, []);
+    }, [setAccount]);
 
     useEffect(() => {
         if (account === "anonymous") return;
         helpedRef.current.clear();
         setHelped([]);
     }, [account, setHelped]);
+
+    useEffect(() => {
+        if (source !== "lichess" || account === "anonymous") return;
+        void commands.migrateLichessRecent(account, recentByAccount[account] ?? []);
+        void Promise.all([
+            commands.getLichessSyncStatus(account),
+            commands.getLichessReserveSettings(account),
+        ]).then(([status, settings]) => {
+            if (status.status === "ok") {
+                setSyncStatus(status.data);
+                setRating(status.data.lastConfirmedRating);
+            }
+            if (settings.status === "ok") setReserveSettings(settings.data);
+        });
+    }, [account, recentByAccount, source]);
+
+    const syncNow = useCallback(async () => {
+        if (account === "anonymous") return null;
+        const response = await commands.syncLichessPuzzles(
+            account,
+            selectedAngle,
+            selectedDifficulty,
+        );
+        if (response.status === "ok") {
+            setSyncFailed(false);
+            setSyncStatus(response.data);
+            setRating(response.data.lastConfirmedRating);
+            return response.data;
+        }
+        setSyncFailed(true);
+        return null;
+    }, [account, selectedAngle, selectedDifficulty]);
+
+    const updateReserveSettings = useCallback(
+        async (targetSize: number, refillThreshold: number) => {
+            if (account === "anonymous") return;
+            const response = await commands.setLichessReserveSettings(
+                account,
+                targetSize,
+                refillThreshold,
+            );
+            if (response.status === "ok") setReserveSettings(response.data);
+        },
+        [account],
+    );
 
     const remember = useCallback(
         (puzzleId: string) => {
@@ -139,24 +190,21 @@ export function useLichessPuzzleSource({
 
     const generate = useCallback(async () => {
         const current = puzzles[currentPuzzle];
-        if (
-            current?.completion === "incomplete" &&
-            !helpedRef.current.has(attemptKey(current.id, currentPuzzle))
-        ) {
-            remember(String(lichessIds[current.id] ?? current.id));
+        if (account === "anonymous") return;
+        if (current?.completion === "incomplete") {
+            const serverId = String(lichessIds[current.id] ?? current.id);
+            await commands.discardLichessPuzzle(account, serverId, "abandoned");
+            if (!helpedRef.current.has(attemptKey(current.id, currentPuzzle))) {
+                remember(serverId);
+            }
         }
-        const recent = recentByAccount[account] ?? [];
-        let puzzle;
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-            const response = await commands.getNextPuzzle(
-                selectedAngle,
-                selectedDifficulty,
-                selectedColor,
-            );
-            const candidate = unwrap(response);
-            puzzle = candidate;
-            if (!shouldRetryLichessPuzzle(recent, candidate.id, attempt)) break;
-        }
+        await syncNow();
+        const response = await commands.getNextReservedPuzzle(
+            account,
+            selectedAngle,
+            selectedDifficulty,
+        );
+        const puzzle = unwrap(response);
         if (!puzzle) return;
         const newPuzzle: Puzzle = {
             id: puzzle.local_id,
@@ -180,11 +228,10 @@ export function useLichessPuzzleSource({
         currentPuzzle,
         lichessIds,
         puzzles,
-        recentByAccount,
         remember,
         selectedAngle,
-        selectedColor,
         selectedDifficulty,
+        syncNow,
         setCurrentPuzzle,
         setPuzzles,
         setPuzzle,
@@ -204,27 +251,49 @@ export function useLichessPuzzleSource({
                 )
             )
                 return;
-            const response = await commands.submitPuzzleResult(
-                lichessIds[puzzle.id] ?? "",
+            const serverId = lichessIds[puzzle.id] ?? "";
+            const response = await commands.recordLichessPuzzleResult(
+                account,
+                serverId,
+                selectedAngle,
                 completion === "correct",
+                true,
             );
-            if (response.status === "ok") {
-                setSubmitted((ids) => [...ids, puzzle.id]);
-                setRating(response.data.rating);
-            }
+            if (response.status !== "ok") return;
+            setSubmitted((ids) => [...ids, puzzle.id]);
+            await syncNow();
         },
-        [attemptKey, lichessIds, setSubmitted, submitted],
+        [
+            account,
+            attemptKey,
+            lichessIds,
+            selectedAngle,
+            setSubmitted,
+            submitted,
+            syncNow,
+        ],
     );
 
     const markHelped = useCallback(() => {
         const puzzle = puzzles[currentPuzzle];
         if (puzzle) {
             helpedRef.current.add(attemptKey(puzzle.id, currentPuzzle));
-            remember(String(lichessIds[puzzle.id] ?? puzzle.id));
+            const serverId = String(lichessIds[puzzle.id] ?? puzzle.id);
+            remember(serverId);
+            void commands.recordLichessPuzzleResult(account, serverId, selectedAngle, false, false);
             const key = attemptKey(puzzle.id, currentPuzzle);
             setHelped((ids) => (ids.includes(key) ? ids : [...ids, key]));
         }
-    }, [attemptKey, currentPuzzle, lichessIds, puzzles, remember, setHelped]);
+    }, [
+        account,
+        attemptKey,
+        currentPuzzle,
+        lichessIds,
+        puzzles,
+        remember,
+        selectedAngle,
+        setHelped,
+    ]);
 
     const isHelped = useCallback(
         (puzzleId: number | undefined, index: number) =>
@@ -247,9 +316,15 @@ export function useLichessPuzzleSource({
         markHelped,
         isHelped,
         resetHelpedState,
+        syncNow,
+        syncStatus,
+        syncFailed,
+        reserveSettings,
+        updateReserveSettings,
         helpedIds: helped,
         setAngle,
         setDifficulty,
         setColor,
+        setAccount,
     };
 }
