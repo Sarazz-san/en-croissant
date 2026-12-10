@@ -428,6 +428,12 @@ function Puzzles({ id }: { id: string }) {
                       color={lichess.color}
                       onColorChange={lichess.setColor}
                       onResetSession={lichess.resetHelpedState}
+                      onAccountChange={lichess.setAccount}
+                      syncStatus={lichess.syncStatus}
+                      syncFailed={lichess.syncFailed}
+                      reserveSettings={lichess.reserveSettings}
+                      onSync={lichess.syncNow}
+                      onReserveSettingsChange={lichess.updateReserveSettings}
                     />
                   )}
                   {source === "local" && (

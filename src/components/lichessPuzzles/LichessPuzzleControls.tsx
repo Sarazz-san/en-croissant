@@ -1,12 +1,60 @@
-import { Alert, Button, Group, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, NumberInput, Select, Stack, Text } from "@mantine/core";
 import { IconExternalLink, IconLogin, IconLogout } from "@tabler/icons-react";
 import { useAtomValue } from "jotai";
+import { useLocalStorage } from "@mantine/hooks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { commands } from "@/bindings";
+import { commands, type LichessReserveSettings, type LichessSyncStatus } from "@/bindings";
 import { lichessPuzzleAngles, type PuzzleAngleCategory, findPuzzleAngle } from "./puzzleAngles";
 import { puzzleSourceFamily } from "./puzzleSource";
+
+function ReserveSettingsControls({
+  settings,
+  onSync,
+  onChange,
+}: {
+  settings: LichessReserveSettings | null;
+  onSync: () => Promise<LichessSyncStatus | null>;
+  onChange: (targetSize: number, refillThreshold: number) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [syncing, setSyncing] = useState(false);
+  const [targetSize, setTargetSize] = useState(settings?.targetSize ?? 200);
+  const [refillThreshold, setRefillThreshold] = useState(settings?.refillThreshold ?? 50);
+
+  return (
+    <Group grow align="end">
+      <NumberInput
+        label={t("Puzzle.Lichess.ReserveSize")}
+        min={1}
+        max={1000}
+        value={targetSize}
+        onChange={(value) => setTargetSize(typeof value === "number" ? value : targetSize)}
+      />
+      <NumberInput
+        label={t("Puzzle.Lichess.RefillThreshold")}
+        min={0}
+        max={targetSize}
+        value={refillThreshold}
+        onChange={(value) =>
+          setRefillThreshold(typeof value === "number" ? value : refillThreshold)
+        }
+      />
+      <Button
+        loading={syncing}
+        onClick={async () => {
+          setSyncing(true);
+          await onChange(targetSize, refillThreshold);
+          await onSync();
+          setSyncing(false);
+        }}
+      >
+        {t("Puzzle.Lichess.SyncNow")}
+      </Button>
+    </Group>
+  );
+}
 
 export default function LichessPuzzleControls({
   id,
@@ -17,6 +65,12 @@ export default function LichessPuzzleControls({
   color,
   onColorChange,
   onResetSession,
+  onAccountChange,
+  syncStatus,
+  syncFailed,
+  reserveSettings,
+  onSync,
+  onReserveSettingsChange,
 }: {
   id: string;
   onAngleChange: (angle: string) => void;
@@ -26,6 +80,12 @@ export default function LichessPuzzleControls({
   color: string | null;
   onColorChange: (color: string | null) => void;
   onResetSession: () => void;
+  onAccountChange: (account: string) => void;
+  syncStatus: LichessSyncStatus | null;
+  syncFailed: boolean;
+  reserveSettings: LichessReserveSettings | null;
+  onSync: () => Promise<LichessSyncStatus | null>;
+  onReserveSettingsChange: (targetSize: number, refillThreshold: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -33,6 +93,7 @@ export default function LichessPuzzleControls({
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const source = useAtomValue(puzzleSourceFamily(id));
+  const [cachedAccount] = useLocalStorage({ key: "lichess-account", defaultValue: "anonymous" });
 
   useEffect(() => {
     if (source !== "lichess") return;
@@ -40,9 +101,12 @@ export default function LichessPuzzleControls({
       if (result.status === "ok") {
         setConnected(result.data.connected);
         setUsername(result.data.username);
+      } else if (cachedAccount !== "anonymous") {
+        setConnected(true);
+        setUsername(cachedAccount);
       }
     });
-  }, [source]);
+  }, [cachedAccount, source]);
 
   async function login() {
     setBusy(true);
@@ -56,6 +120,7 @@ export default function LichessPuzzleControls({
       if (status.status === "ok" && status.data.connected) {
         setConnected(true);
         setUsername(status.data.username);
+        onAccountChange(status.data.username ?? "anonymous");
         onResetSession();
         setPending(false);
         return;
@@ -70,6 +135,7 @@ export default function LichessPuzzleControls({
     setBusy(false);
     setConnected(false);
     setUsername(null);
+    onAccountChange("anonymous");
     onResetSession();
   }
 
@@ -184,6 +250,27 @@ export default function LichessPuzzleControls({
           {t("Puzzle.Lichess.Logout")}
         </Button>
       </Group>
+      <Text size="xs" c="dimmed">
+        {t("Puzzle.Lichess.ReserveStatus", {
+          reserve: syncStatus?.reserveCount ?? 0,
+          pending: syncStatus?.pendingCount ?? 0,
+          rating:
+            syncStatus?.lastConfirmedRating == null
+              ? t("Puzzle.Lichess.RatingPending")
+              : t("Puzzle.Lichess.RatingConfirmed"),
+          network: syncFailed ? t("Puzzle.Lichess.Offline") : "",
+        })}
+      </Text>
+      <ReserveSettingsControls
+        key={
+          reserveSettings
+            ? `${reserveSettings.targetSize}-${reserveSettings.refillThreshold}`
+            : "defaults"
+        }
+        settings={reserveSettings}
+        onChange={onReserveSettingsChange}
+        onSync={onSync}
+      />
     </Stack>
   );
 }
