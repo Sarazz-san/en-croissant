@@ -2,10 +2,16 @@ mod auth;
 mod client;
 mod credentials;
 mod puzzle_api;
+mod store;
 
 pub use auth::{cancel_login, start_login};
 pub use client::{get_account_status, revoke_token};
 pub use puzzle_api::{get_next_puzzle, submit_puzzle_result};
+pub use store::{
+    discard_lichess_puzzle, get_lichess_reserve_settings, get_lichess_sync_status,
+    get_next_reserved_puzzle, migrate_lichess_recent, record_lichess_puzzle_result,
+    set_lichess_reserve_settings, sync_lichess_puzzles,
+};
 
 use std::sync::Arc;
 
@@ -20,6 +26,7 @@ pub struct LichessState {
     pub(crate) credentials: Arc<dyn CredentialStore>,
     pub(crate) request_gate: Arc<Semaphore>,
     pub(crate) pending_login: Mutex<Option<auth::PendingLogin>>,
+    pub(crate) store_root: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Default for LichessState {
@@ -28,7 +35,14 @@ impl Default for LichessState {
             credentials: Arc::new(KeyringCredentialStore),
             request_gate: Arc::new(Semaphore::new(1)),
             pending_login: Mutex::new(None),
+            store_root: std::sync::Mutex::new(None),
         }
+    }
+}
+
+impl LichessState {
+    pub(crate) fn initialize_store(&self, root: std::path::PathBuf) {
+        *self.store_root.lock().expect("store root mutex poisoned") = Some(root);
     }
 }
 
@@ -39,6 +53,7 @@ impl LichessState {
             credentials,
             request_gate: Arc::new(Semaphore::new(1)),
             pending_login: Mutex::new(None),
+            store_root: std::sync::Mutex::new(None),
         }
     }
 }

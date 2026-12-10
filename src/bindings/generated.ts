@@ -390,6 +390,70 @@ async submitPuzzleResult(id: string, win: boolean) : Promise<Result<LichessSubmi
     else return { status: "error", error: e  as any };
 }
 },
+async getNextReservedPuzzle(account: string, angle: string, difficulty: string) : Promise<Result<LichessPuzzle | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_next_reserved_puzzle", { account, angle, difficulty }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async recordLichessPuzzleResult(account: string, id: string, angle: string, win: boolean, rated: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("record_lichess_puzzle_result", { account, id, angle, win, rated }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async discardLichessPuzzle(account: string, id: string, reason: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discard_lichess_puzzle", { account, id, reason }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getLichessSyncStatus(account: string) : Promise<Result<LichessSyncStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_lichess_sync_status", { account }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncLichessPuzzles(account: string, angle: string, difficulty: string) : Promise<Result<LichessSyncStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_lichess_puzzles", { account, angle, difficulty }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getLichessReserveSettings(account: string) : Promise<Result<LichessReserveSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_lichess_reserve_settings", { account }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setLichessReserveSettings(account: string, targetSize: number, refillThreshold: number) : Promise<Result<LichessReserveSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_lichess_reserve_settings", { account, targetSize, refillThreshold }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async migrateLichessRecent(account: string, ids: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("migrate_lichess_recent", { account, ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async writeGame(filePath: string, n: number, pgn: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("write_game", { filePath, n, pgn }) };
@@ -605,7 +669,9 @@ export type GameStatus = "playing" | { finished: { result: GameResult } }
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
 export type LichessAccountStatus = { connected: boolean; username: string | null }
 export type LichessPuzzle = { id: string; local_id: number; fen: string; moves: string[]; rating: number; themes: string[] }
+export type LichessReserveSettings = { targetSize: number; refillThreshold: number }
 export type LichessSubmitResult = { rating: number | null; ratingDiff: number | null }
+export type LichessSyncStatus = { reserveCount: number; pendingCount: number; uncertainCount: number; lastConfirmedRating: number | null; lastSyncAt: string | null; account: string }
 export type MaiaConfig = { enginePath: string; weightsPath: string; options?: EngineOption[]; variety: MaiaVariety }
 export type MaiaVariety = "weak" | "normal" | "strong"
 export type MaiaWeights = { directory: string; levels: number[] }

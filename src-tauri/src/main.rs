@@ -55,8 +55,10 @@ use crate::game::{
 use crate::fs::set_file_as_executable;
 use crate::lexer::lex_pgn;
 use crate::lichess_puzzles::{
-    cancel_login, get_account_status, get_next_puzzle, revoke_token, start_login,
-    submit_puzzle_result,
+    cancel_login, discard_lichess_puzzle, get_account_status, get_lichess_reserve_settings,
+    get_lichess_sync_status, get_next_puzzle, get_next_reserved_puzzle, migrate_lichess_recent,
+    record_lichess_puzzle_result, revoke_token, set_lichess_reserve_settings, start_login,
+    submit_puzzle_result, sync_lichess_puzzles,
 };
 use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
@@ -182,6 +184,14 @@ fn main() {
             revoke_token,
             get_next_puzzle,
             submit_puzzle_result,
+            get_next_reserved_puzzle,
+            record_lichess_puzzle_result,
+            discard_lichess_puzzle,
+            get_lichess_sync_status,
+            sync_lichess_puzzles,
+            get_lichess_reserve_settings,
+            set_lichess_reserve_settings,
+            migrate_lichess_recent,
             write_game,
             download_file,
             get_tournaments,
@@ -287,6 +297,11 @@ fn main() {
                 resource_dir.join("../../libexec/en-croissant/aixchess.duckdb_extension")
             };
             let state = app.state::<AppState>();
+            state.lichess.initialize_store(
+                app.path()
+                    .app_data_dir()
+                    .expect("failed to resolve app data directory"),
+            );
             *state
                 .aixchess_extension_path
                 .lock()

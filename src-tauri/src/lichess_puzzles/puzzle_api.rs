@@ -86,37 +86,70 @@ pub struct LichessSubmitResult {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SolveResponse {
+pub(crate) struct SolveResponse {
     #[serde(default)]
-    glicko: Option<Glicko>,
+    pub(crate) glicko: Option<Glicko>,
     #[serde(default)]
-    rounds: Vec<Round>,
+    pub(crate) rounds: Vec<Round>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Glicko {
+pub(crate) struct Glicko {
     #[serde(default)]
-    rating: Option<f64>,
+    pub(crate) rating: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Round {
-    id: String,
+pub(crate) struct Round {
+    pub(crate) id: String,
     #[serde(default)]
-    rating_diff: Option<i32>,
+    pub(crate) rating_diff: Option<i32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct SolveRequest {
+pub(crate) struct SolveRequest {
     solutions: Vec<Solution>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct Solution {
-    id: String,
-    win: bool,
-    rated: bool,
+pub(crate) struct Solution {
+    pub(crate) id: String,
+    pub(crate) win: bool,
+    pub(crate) rated: bool,
+}
+
+pub(crate) async fn fetch_batch(
+    client: &LichessClient,
+    token: &str,
+    angle: &str,
+    nb: usize,
+    difficulty: &str,
+) -> Result<Vec<LichessPuzzle>, String> {
+    let path = format!(
+        "/api/puzzle/batch/{}?nb={nb}&difficulty={difficulty}",
+        encode_query(angle)
+    );
+    let response: BatchResponse = client.get_json(&path, token).await?;
+    response.puzzles.into_iter().map(adapt_puzzle).collect()
+}
+
+pub(crate) async fn submit_batch(
+    client: &LichessClient,
+    token: &str,
+    angle: &str,
+    solutions: Vec<Solution>,
+) -> Result<SolveResponse, String> {
+    let path = format!("/api/puzzle/batch/{}?nb=0", encode_query(angle));
+    client
+        .post_json(&path, token, &SolveRequest { solutions })
+        .await
+}
+
+#[derive(Deserialize)]
+struct BatchResponse {
+    #[serde(default)]
+    puzzles: Vec<PuzzleAndGame>,
 }
 
 #[tauri::command]
@@ -209,7 +242,7 @@ pub async fn submit_puzzle_result(
     })
 }
 
-fn adapt_puzzle(response: PuzzleAndGame) -> Result<LichessPuzzle, String> {
+pub(crate) fn adapt_puzzle(response: PuzzleAndGame) -> Result<LichessPuzzle, String> {
     let pgn = response
         .game
         .pgn

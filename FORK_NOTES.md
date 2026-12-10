@@ -43,3 +43,30 @@ settings, rating, and help callbacks. Verify that `lichess` cannot reach
 During an upstream synchronization, preserve these guards. In particular, the
 value `lichess` must never be passed to `getPuzzle`, `getPuzzleThemes`,
 `getThemesForPuzzle`, `deletePuzzleDatabase`, or any other Local command.
+
+## Méthode Lichess
+
+La méthode observée dans l'application mobile officielle (`lib/src/model/puzzle/
+puzzle_batch_storage.dart`, `puzzle_queue_filler.dart`, `puzzle_repository.dart`,
+`puzzle_preferences.dart`) est une réserve SQLite par compte et par angle. Le
+serveur plafonne chaque lot à 50 puzzles ; l'application remplit séquentiellement
+jusqu'au réglage utilisateur `nbOfflinePuzzles`, avec une pause de 200 ms entre
+les requêtes. Le code mobile ne documente pas un seuil séparé : il remplit au
+besoin et s'arrête si la réserve ne grandit plus ou si le réseau échoue.
+
+Le changement d'angle utilise une nouvelle clé de lot ; les lots existants sont
+conservés. Les solutions sont stockées dans le même lot que les puzzles non
+résolus, puis envoyées par `solveBatch` avec `solutions`, `nb`, `angle` et
+`difficulty`. Le code lu ne permet pas de conclure que chaque résultat est
+envoyé immédiatement ; le remplissage est séparé et le stockage local persiste
+les résultats. Les cas hors ligne et la calibration après évolution du rating
+sont traités par la file locale et des tickets mobiles, mais les détails de
+tous les cas serveur ne sont pas vérifiables sans exécuter l'application mobile.
+
+Notre adaptation utilise une réserve cible de 200, un seuil de 50, un plafond
+de 1000 et des lots de 50. Elle ajoute une base SQLite par compte sous
+`app_data_dir/lichess-puzzles/`, les tables `metadata`, `reserve`, `outbox` et
+`seen`, et ne stocke aucun jeton. Les écritures de résultat sont transactionnelles,
+les résultats propres sont envoyés par lots de 50, les aides/abandons vont dans
+`seen`, et les 300 identifiants historiques précédents sont importés sans perte.
+Une base illisible est renommée `.corrupt-<date>` avant reconstruction.
