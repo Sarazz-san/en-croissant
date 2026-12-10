@@ -203,6 +203,7 @@ export function useLichessPuzzleSource({
             account,
             selectedAngle,
             selectedDifficulty,
+            selectedColor,
         );
         const puzzle = unwrap(response);
         if (!puzzle) return;
@@ -230,6 +231,7 @@ export function useLichessPuzzleSource({
         puzzles,
         remember,
         selectedAngle,
+        selectedColor,
         selectedDifficulty,
         syncNow,
         setCurrentPuzzle,
@@ -263,15 +265,7 @@ export function useLichessPuzzleSource({
             setSubmitted((ids) => [...ids, puzzle.id]);
             await syncNow();
         },
-        [
-            account,
-            attemptKey,
-            lichessIds,
-            selectedAngle,
-            setSubmitted,
-            submitted,
-            syncNow,
-        ],
+        [account, attemptKey, lichessIds, selectedAngle, setSubmitted, submitted, syncNow],
     );
 
     const markHelped = useCallback(() => {

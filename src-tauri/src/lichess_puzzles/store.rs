@@ -160,6 +160,17 @@ fn stored_to_puzzle(raw: String) -> Result<StoredPuzzle, String> {
     serde_json::from_str(&raw).map_err(|error| format!("invalid stored puzzle: {error}"))
 }
 
+fn puzzle_matches_color(puzzle: &LichessPuzzle, color: Option<&str>) -> bool {
+    color.is_none_or(|wanted| {
+        let side_to_move = puzzle.fen.split_whitespace().nth(1);
+        match wanted {
+            "white" => side_to_move == Some("w"),
+            "black" => side_to_move == Some("b"),
+            _ => true,
+        }
+    })
+}
+
 fn state_for_account(state: &LichessState, account: &str) -> Result<Connection, String> {
     open(&root(state)?, account)
 }
@@ -170,18 +181,23 @@ pub async fn get_next_reserved_puzzle(
     account: String,
     angle: String,
     difficulty: String,
+    color: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Option<LichessPuzzle>, String> {
     let connection = state_for_account(&state.lichess, &account)?;
     let mut statement = connection
         .prepare("SELECT puzzle_json FROM reserve WHERE angle = ?1 AND difficulty = ?2 ORDER BY added_at LIMIT 1")
         .map_err(|error| error.to_string())?;
-    statement
-        .query_row(params![angle, difficulty], |row| row.get::<_, String>(0))
-        .optional()
-        .map_err(|error| error.to_string())?
-        .map(|stored| stored_to_puzzle(stored).map(|value| value.puzzle))
-        .transpose()
+    let rows = statement
+        .query_map(params![angle, difficulty], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let stored = stored_to_puzzle(row.map_err(|error| error.to_string())?)?;
+        if puzzle_matches_color(&stored.puzzle, color.as_deref()) {
+            return Ok(Some(stored.puzzle));
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -428,7 +444,7 @@ pub async fn sync_lichess_puzzles(
 
 #[cfg(test)]
 mod tests {
-    use super::{account_file, initialize, open, StoredPuzzle};
+    use super::{account_file, initialize, open, puzzle_matches_color, StoredPuzzle};
     use rusqlite::Connection;
     use std::fs;
 
@@ -552,5 +568,20 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn reserve_color_filter_uses_the_side_to_move() {
+        let puzzle = super::LichessPuzzle {
+            id: "x".into(),
+            local_id: 1,
+            fen: "8/8/8/8/8/8/8/8 w - - 0 1".into(),
+            moves: vec![],
+            rating: 1,
+            themes: vec![],
+        };
+        assert!(puzzle_matches_color(&puzzle, None));
+        assert!(puzzle_matches_color(&puzzle, Some("white")));
+        assert!(!puzzle_matches_color(&puzzle, Some("black")));
     }
 }

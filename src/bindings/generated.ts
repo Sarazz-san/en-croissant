@@ -390,9 +390,9 @@ async submitPuzzleResult(id: string, win: boolean) : Promise<Result<LichessSubmi
     else return { status: "error", error: e  as any };
 }
 },
-async getNextReservedPuzzle(account: string, angle: string, difficulty: string) : Promise<Result<LichessPuzzle | null, string>> {
+async getNextReservedPuzzle(account: string, angle: string, difficulty: string, color: string | null) : Promise<Result<LichessPuzzle | null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_next_reserved_puzzle", { account, angle, difficulty }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_next_reserved_puzzle", { account, angle, difficulty, color }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
